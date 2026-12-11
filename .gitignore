@@ -1,0 +1,28 @@
+# Gradle / Android Studio
+.gradle/
+build/
+/local.properties
+/.idea/
+*.iml
+.DS_Store
+/captures
+.externalNativeBuild/
+.cxx/
+.kotlin/
+
+
+# Potpisivanje
+*.jks
+*.keystore
+keystore.properties
+
+# Cloud Functions
+functions/node_modules/
+functions/lib/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+.firebase/
+
+# Firebase konfiguracija: svako dodaje svoju (vidi README)
+app/google-services.json

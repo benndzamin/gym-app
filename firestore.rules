@@ -1,0 +1,67 @@
+rules_version = '2';
+
+// Podrazumijevano je sve zabranjeno. Otvara se samo ono što treba.
+// Uloga dolazi iz tokena (custom claim `role`), postavljaju je samo Cloud Functions.
+// Upisi koji mijenjaju članarinu, ulaz ili ulogu idu ISKLJUČIVO kroz Cloud Functions.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function role() { return signedIn() ? request.auth.token.get('role', '') : ''; }
+    function isAdmin() { return role() == 'admin'; }
+    function isStaff() { return role() in ['staff', 'admin']; }
+    function isSelf(uid) { return signedIn() && request.auth.uid == uid; }
+
+    // Radno vrijeme, adresa, kontakt. Vide svi prijavljeni, mijenja admin.
+    match /gym/{doc} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // Vrste članarina i cijene. Vide svi prijavljeni, mijenja admin.
+    match /plans/{planId} {
+      allow read: if signedIn();
+      allow create, update: if isAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.price is number
+        && request.resource.data.days is int
+        && request.resource.data.days > 0;
+      allow delete: if false; // umjesto brisanja: active = false
+    }
+
+    // Profili. Član čita svoj, radnik i admin sve.
+    // Član smije promijeniti samo ime i telefon; ostalo pišu funkcije.
+    match /users/{uid} {
+      allow read: if isSelf(uid) || isStaff();
+      allow update: if isSelf(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'nameLower', 'phone']);
+      allow create, delete: if false;
+    }
+
+    // Uplate članarina. Upis samo funkcija extendMembership.
+    match /memberships/{id} {
+      allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Ulasci. Član vidi samo svoje. Upis samo funkcija checkIn.
+    match /checkins/{id} {
+      allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Tajni ključevi za QR: nikad s klijenta.
+    match /qrSecrets/{uid} {
+      allow read, write: if false;
+    }
+
+    match /counters/{id} {
+      allow read, write: if false;
+    }
+
+    match /auditLog/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+  }
+}

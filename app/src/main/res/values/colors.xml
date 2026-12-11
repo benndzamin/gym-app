@@ -1,0 +1,5 @@
+<resources>
+    <color name="gym_background">#0E1012</color>
+    <color name="gym_lime">#C8F25A</color>
+    <color name="gym_on_lime">#1A2200</color>
+</resources>
