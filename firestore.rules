@@ -1,16 +1,22 @@
 rules_version = '2';
 
-// Podrazumijevano je sve zabranjeno. Otvara se samo ono što treba.
-// Uloga dolazi iz tokena (custom claim `role`), postavljaju je samo Cloud Functions.
-// Upisi koji mijenjaju članarinu, ulaz ili ulogu idu ISKLJUČIVO kroz Cloud Functions.
+// Besplatna verzija (bez Cloud Functions): sve upisuje aplikacija, a ova pravila su jedina zaštita.
+// Podrazumijevano je sve zabranjeno. Uloga je u profilu users/{uid}.role.
+// Prvog administratora postavlja vlasnik ručno u Firebase konzoli (vidi README).
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() { return request.auth != null; }
-    function role() { return signedIn() ? request.auth.token.get('role', '') : ''; }
+    function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function role() {
+      return signedIn() && exists(userPath(request.auth.uid))
+        ? get(userPath(request.auth.uid)).data.role
+        : '';
+    }
     function isAdmin() { return role() == 'admin'; }
     function isStaff() { return role() in ['staff', 'admin']; }
     function isSelf(uid) { return signedIn() && request.auth.uid == uid; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
 
     // Radno vrijeme, adresa, kontakt. Vide svi prijavljeni, mijenja admin.
     match /gym/{doc} {
@@ -29,39 +35,86 @@ service cloud.firestore {
       allow delete: if false; // umjesto brisanja: active = false
     }
 
-    // Profili. Član čita svoj, radnik i admin sve.
-    // Član smije promijeniti samo ime i telefon; ostalo pišu funkcije.
-    match /users/{uid} {
-      allow read: if isSelf(uid) || isStaff();
-      allow update: if isSelf(uid)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'nameLower', 'phone']);
-      allow create, delete: if false;
+    // Brojač članskih brojeva: povećava se za 1, samo zajedno s pravljenjem vlastitog profila.
+    match /counters/members {
+      function withNewProfile() {
+        return signedIn()
+          && !exists(userPath(request.auth.uid))
+          && existsAfter(userPath(request.auth.uid));
+      }
+      allow read: if signedIn();
+      allow create: if withNewProfile()
+        && request.resource.data.keys().hasOnly(['next'])
+        && request.resource.data.next == 2;
+      allow update: if withNewProfile()
+        && changed().hasOnly(['next'])
+        && request.resource.data.next == resource.data.next + 1;
     }
 
-    // Uplate članarina. Upis samo funkcija extendMembership.
+    match /users/{uid} {
+      function nextAfter() {
+        return getAfter(/databases/$(database)/documents/counters/members).data.next;
+      }
+      function counterMoved() {
+        return exists(/databases/$(database)/documents/counters/members)
+          ? nextAfter() == get(/databases/$(database)/documents/counters/members).data.next + 1
+          : nextAfter() == 2;
+      }
+
+      allow read: if isSelf(uid) || isStaff();
+
+      // Novi profil: uvijek običan član, bez članarine.
+      allow create: if isSelf(uid)
+        && request.resource.data.keys().hasOnly(['name', 'nameLower', 'email', 'phone', 'photoUrl', 'role',
+             'memberNo', 'activeUntil', 'planName', 'mustChangePassword', 'createdAt'])
+        && request.resource.data.role == 'member'
+        && request.resource.data.activeUntil == null
+        && request.resource.data.planName == null
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 80
+        && counterMoved()
+        && request.resource.data.memberNo == nextAfter() - 1;
+
+      allow update: if
+        // član: ime i telefon
+        (isSelf(uid) && changed().hasOnly(['name', 'nameLower', 'phone']))
+        // admin: uloga drugih korisnika
+        || (isAdmin() && !isSelf(uid) && changed().hasOnly(['role'])
+            && request.resource.data.role in ['admin', 'staff', 'member'])
+        // radnik/admin: članarina
+        || (isStaff() && changed().hasOnly(['activeUntil', 'planName', 'planId']));
+
+      allow delete: if false;
+    }
+
+    // Uplate članarina: upisuje radnik pod svojim imenom, nakon toga se ne mogu mijenjati.
     match /memberships/{id} {
       allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
-      allow write: if false;
+      allow create: if isStaff() && request.resource.data.createdBy == request.auth.uid;
+      allow update, delete: if false;
     }
 
-    // Ulasci. Član vidi samo svoje. Upis samo funkcija checkIn.
+    // Ulasci. Član vidi samo svoje.
     match /checkins/{id} {
       allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
-      allow write: if false;
+      allow create: if isStaff()
+        && request.resource.data.staffUid == request.auth.uid
+        && request.resource.data.result in ['allowed', 'repeat', 'denied'];
+      allow update, delete: if false;
     }
 
-    // Tajni ključevi za QR: nikad s klijenta.
+    // Ključ za QR: član pravi svoj, radnik ga čita radi provjere i bilježi iskorišten kod.
     match /qrSecrets/{uid} {
-      allow read, write: if false;
-    }
-
-    match /counters/{id} {
-      allow read, write: if false;
-    }
-
-    match /auditLog/{id} {
-      allow read: if isAdmin();
-      allow write: if false;
+      allow read: if isSelf(uid) || isStaff();
+      allow create, update: if isSelf(uid)
+        && request.auth.token.email_verified == true
+        && request.resource.data.keys().hasOnly(['secret', 'lastStep', 'issuedAt'])
+        && request.resource.data.secret is string
+        && request.resource.data.lastStep == 0;
+      allow update: if isStaff()
+        && changed().hasOnly(['lastStep'])
+        && request.resource.data.lastStep > resource.data.lastStep;
     }
   }
 }

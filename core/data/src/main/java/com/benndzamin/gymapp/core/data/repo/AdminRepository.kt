@@ -8,7 +8,6 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
-import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -16,21 +15,24 @@ import java.util.Date
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Radnje koje smije samo administrator. */
+/** Radnje koje smije samo administrator (provjeravaju ih pravila baze). */
 @Singleton
 class AdminRepository @Inject constructor(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth,
-    private val functions: FirebaseFunctions,
 ) {
+    /** Mijenja ulogu korisnika po e-mailu. Važi kad korisnik ponovo otvori aplikaciju. */
     suspend fun setRole(email: String, role: Role) {
-        functions.getHttpsCallable("setRole").call(mapOf("email" to email.trim(), "role" to role.claim)).await()
-    }
-
-    /** Postavlja privremenu lozinku i vraća je (admin je kaže članu). */
-    suspend fun setTempPassword(uid: String): String {
-        val data = functions.getHttpsCallable("setTempPassword").call(mapOf("uid" to uid)).await().data as Map<*, *>
-        return data["password"] as String
+        val target = db.collection("users")
+            .whereEqualTo("email", email.trim().lowercase())
+            .limit(1)
+            .get()
+            .await()
+            .documents
+            .firstOrNull()
+            ?: error("Nema korisnika s tim e-mailom. Neka se prvo registruje u aplikaciji.")
+        if (target.id == auth.currentUser?.uid) error("Ne možete mijenjati svoju ulogu.")
+        target.reference.update("role", role.claim).await()
     }
 
     /** Firebase šalje članu e-mail s linkom za novu lozinku. */

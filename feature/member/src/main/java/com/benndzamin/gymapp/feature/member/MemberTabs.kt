@@ -3,7 +3,6 @@ package com.benndzamin.gymapp.feature.member
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,7 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.benndzamin.gymapp.core.data.model.CheckInStatus
-import com.benndzamin.gymapp.core.data.model.Role
 import com.benndzamin.gymapp.core.designsystem.Fmt
 import com.benndzamin.gymapp.core.designsystem.component.Avatar
 import com.benndzamin.gymapp.core.designsystem.component.EmptyState
@@ -262,7 +260,6 @@ internal fun ProfileTab(
     versionName: String,
     onChangePassword: () -> Unit,
     onSignedOut: () -> Unit,
-    onRoleChanged: (Role) -> Unit,
 ) {
     val profile by vm.profile.collectAsStateWithLifecycle()
     val p = profile ?: return LoadingBox(modifier)
@@ -312,14 +309,12 @@ internal fun ProfileTab(
         Spacer(Modifier.height(10.dp))
         GymOutlinedButton("Odjavi se", onClick = { vm.signOut(onSignedOut) }, icon = GymIcons.Logout)
         Spacer(Modifier.height(24.dp))
-        // Dugi pritisak na verziju: prvo podešavanje administratora (vidi README).
         Text(
             "Verzija $versionName",
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .fillMaxWidth()
-                .combinedClickable(onClick = {}, onLongClick = { vm.bootstrapAdmin(onRoleChanged) })
                 .padding(vertical = 12.dp),
         )
     }

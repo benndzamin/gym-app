@@ -6,7 +6,9 @@ import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.UserProfileChangeRequest
-import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -17,7 +19,7 @@ import javax.inject.Singleton
 @Singleton
 class AuthRepository @Inject constructor(
     private val auth: FirebaseAuth,
-    private val functions: FirebaseFunctions,
+    private val db: FirebaseFirestore,
     private val session: SessionStore,
     private val qrSecrets: QrSecretStore,
 ) {
@@ -33,7 +35,7 @@ class AuthRepository @Inject constructor(
         auth.signInWithEmailAndPassword(email.trim(), password).await()
     }
 
-    /** Registracija: račun, ime, verifikacioni e-mail i profil člana na serveru. */
+    /** Registracija: račun, ime, verifikacioni e-mail i profil člana u bazi. */
     suspend fun register(name: String, email: String, phone: String, password: String) {
         val user = auth.createUserWithEmailAndPassword(email.trim(), password).await().user
             ?: error("Registracija nije uspjela.")
@@ -42,10 +44,40 @@ class AuthRepository @Inject constructor(
         completeRegistration(name.trim(), phone.trim())
     }
 
+    /**
+     * Pravi profil člana i dodjeljuje redni broj. Ako profil već postoji, samo mijenja ime i telefon.
+     * Pravila baze dopuštaju novi profil samo s ulogom "member" i bez članarine.
+     */
     suspend fun completeRegistration(name: String, phone: String) {
-        functions.getHttpsCallable("completeRegistration")
-            .call(mapOf("name" to name, "phone" to phone))
-            .await()
+        val user = auth.currentUser ?: error("Nisi prijavljen.")
+        val userRef = db.collection("users").document(user.uid)
+        val counterRef = db.collection("counters").document("members")
+        db.runTransaction { tx ->
+            val existing = tx.get(userRef)
+            if (existing.exists()) {
+                tx.update(userRef, mapOf("name" to name, "nameLower" to name.lowercase(), "phone" to phone))
+            } else {
+                val next = tx.get(counterRef).getLong("next") ?: 1L
+                tx.set(counterRef, mapOf("next" to next + 1), SetOptions.merge())
+                tx.set(
+                    userRef,
+                    mapOf(
+                        "name" to name,
+                        "nameLower" to name.lowercase(),
+                        "email" to user.email.orEmpty(),
+                        "phone" to phone,
+                        "photoUrl" to null,
+                        "role" to Role.MEMBER.claim,
+                        "memberNo" to next,
+                        "activeUntil" to null,
+                        "planName" to null,
+                        "mustChangePassword" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+            null
+        }.await()
     }
 
     suspend fun resendVerification() {
@@ -68,32 +100,26 @@ class AuthRepository @Inject constructor(
         val email = user.email ?: error("Račun nema e-mail.")
         user.reauthenticate(EmailAuthProvider.getCredential(email, current)).await()
         user.updatePassword(newPassword).await()
-        functions.getHttpsCallable("passwordChanged").call().await()
     }
 
     /**
-     * Uloga iz tokena (custom claim). Ako profil još ne postoji (npr. registracija prekinuta),
-     * napravi ga i pročitaj ulogu ponovo.
+     * Uloga iz profila u bazi (`users/{uid}.role`). Ako profil još ne postoji (npr. registracija
+     * prekinuta), napravi ga.
      */
     suspend fun resolveRole(forceRefresh: Boolean = true): Role {
         val user = auth.currentUser ?: error("Nisi prijavljen.")
-        var role = Role.fromClaim(user.getIdToken(forceRefresh).await().claims["role"])
-        if (role == null) {
+        // Svjež token, da pravila baze vide da je e-mail potvrđen.
+        user.getIdToken(forceRefresh).await()
+        val profile = db.collection("users").document(user.uid).get().await()
+        if (!profile.exists()) {
             completeRegistration(user.displayName?.takeIf { it.isNotBlank() } ?: user.email.orEmpty().substringBefore('@'), "")
-            role = Role.fromClaim(user.getIdToken(true).await().claims["role"])
         }
-        val resolved = role ?: Role.MEMBER
+        val resolved = Role.fromClaim(profile.getString("role")) ?: Role.MEMBER
         session.save(user.uid, resolved)
         return resolved
     }
 
     suspend fun cachedRole(): Role? = auth.currentUser?.let { session.cachedRole(it.uid) }
-
-    /** Prvo podešavanje: e-mail iz BOOTSTRAP_ADMIN_EMAIL postaje administrator. */
-    suspend fun bootstrapAdmin(): Role {
-        functions.getHttpsCallable("bootstrapAdmin").call().await()
-        return resolveRole(forceRefresh = true)
-    }
 
     suspend fun signOut() {
         qrSecrets.clear()

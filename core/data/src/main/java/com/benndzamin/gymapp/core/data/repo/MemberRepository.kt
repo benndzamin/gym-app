@@ -4,18 +4,22 @@ import com.benndzamin.gymapp.core.data.model.CheckIn
 import com.benndzamin.gymapp.core.data.model.Membership
 import com.benndzamin.gymapp.core.data.model.Role
 import com.benndzamin.gymapp.core.data.model.UserProfile
+import com.benndzamin.gymapp.core.data.util.millis
 import com.benndzamin.gymapp.core.data.util.snapshots
+import com.benndzamin.gymapp.core.data.util.str
 import com.benndzamin.gymapp.core.data.util.toCheckIn
 import com.benndzamin.gymapp.core.data.util.toMembership
 import com.benndzamin.gymapp.core.data.util.toUserProfile
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
-import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.Date
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -25,7 +29,6 @@ import javax.inject.Singleton
 class MemberRepository @Inject constructor(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth,
-    private val functions: FirebaseFunctions,
 ) {
     private val uid: String get() = auth.currentUser?.uid ?: error("Nisi prijavljen.")
 
@@ -72,17 +75,49 @@ class MemberRepository @Inject constructor(
             .snapshots()
             .map { snap -> snap.documents.map { it.toUserProfile() } }
 
-    /** Evidentira uplatu i produžava članarinu (Cloud Function). Vraća novi datum isteka. */
+    /**
+     * Evidentira uplatu i produžava članarinu. Nova počinje danas ili od kraja trenutne, ako je još
+     * aktivna. Vraća novi datum isteka.
+     */
     suspend fun extendMembership(memberUid: String, planId: String, method: String): Long {
-        val result = functions.getHttpsCallable("extendMembership").call(
-            mapOf(
-                "uid" to memberUid,
-                "planId" to planId,
-                "method" to method,
-                "requestId" to UUID.randomUUID().toString().replace("-", ""),
-            ),
-        ).await()
-        val data = result.data as? Map<*, *>
-        return (data?.get("activeUntil") as? Number)?.toLong() ?: 0L
+        val staffUid = uid
+        val staffName = db.collection("users").document(staffUid).get().await().str("name")
+        val membershipRef = db.collection("memberships").document(UUID.randomUUID().toString().replace("-", ""))
+        val userRef = db.collection("users").document(memberUid)
+        val planRef = db.collection("plans").document(planId)
+
+        return db.runTransaction { tx ->
+            val user = tx.get(userRef)
+            val plan = tx.get(planRef)
+            if (!user.exists()) error("Član nije pronađen.")
+            if (!plan.exists() || plan.getBoolean("active") == false) error("Vrsta članarine ne postoji.")
+
+            val from = maxOf(System.currentTimeMillis(), user.millis("activeUntil") ?: 0L)
+            val days = plan.getLong("days") ?: error("Vrsta članarine nema trajanje.")
+            val to = from + days * UserProfile.DAY_MS
+
+            tx.set(
+                membershipRef,
+                mapOf(
+                    "uid" to memberUid,
+                    "memberName" to user.str("name"),
+                    "planId" to planId,
+                    "planName" to plan.str("name"),
+                    "price" to plan.get("price"),
+                    "days" to days,
+                    "method" to if (method == "card") "card" else "cash",
+                    "from" to Timestamp(Date(from)),
+                    "to" to Timestamp(Date(to)),
+                    "createdBy" to staffUid,
+                    "createdByName" to staffName,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+            tx.update(
+                userRef,
+                mapOf("activeUntil" to Timestamp(Date(to)), "planName" to plan.str("name"), "planId" to planId),
+            )
+            to
+        }.await()
     }
 }

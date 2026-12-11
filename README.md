@@ -10,6 +10,15 @@ Aplikacija za članstvo u teretani s tri uloge:
 
 Ponovni ulaz istog člana unutar 90 minuta **ne blokira** ulaz: radnik dobije upozorenje na ekranu („već ušao/la u 17:42") i sam odlučuje.
 
+## Besplatna verzija (trenutna)
+
+Aplikacija radi na besplatnom Spark planu i **ne koristi Cloud Functions**. Dijelovi ovog dokumenta niže koji spominju funkcije, Blaze, `BOOTSTRAP_ADMIN_EMAIL`, privremenu lozinku ili dugi pritisak na verziju odnose se na staru verziju (`functions/` je ostao za kasnije).
+
+- Deploy: `firebase login`, zatim `firebase deploy --only firestore` (pravila i indeksi).
+- Prvi administrator: registruj se, pa u Firebase konzoli u **Firestore > users > tvoj dokument** promijeni `role` u `admin` i ponovo otvori aplikaciju.
+- Uloge radnika dodjeljuje admin u ekranu **Radnici**.
+- Provjera ulaza i upis uplata rade se na telefonu radnika, a štiti ih `firestore.rules`. Radniku se mora vjerovati.
+
 ## Tehnologije
 
 - Kotlin, Jetpack Compose, Material 3 (tamna tema iz dizajna: `#0E1012`, akcent `#C8F25A`, fontovi Space Grotesk + Inter)

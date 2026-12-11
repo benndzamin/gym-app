@@ -120,7 +120,6 @@ private fun GymNavHost(startDestination: String, root: RootViewModel) {
                 versionName = BuildConfig.VERSION_NAME,
                 onChangePassword = { nav.navigate(Routes.CHANGE_PASSWORD) },
                 onSignedOut = signedOut,
-                onRoleChanged = { role -> nav.resetTo(Routes.home(role)) },
             )
         }
         composable(Routes.STAFF) {

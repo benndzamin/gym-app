@@ -73,10 +73,6 @@ class AdminViewModel @Inject constructor(
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
-    private val _tempPassword = MutableStateFlow<Pair<String, String>?>(null)
-    /** (uid, lozinka) zadnje postavljene privremene lozinke, da je admin vidi i kaže članu. */
-    val tempPassword: StateFlow<Pair<String, String>?> = _tempPassword.asStateFlow()
-
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
@@ -92,10 +88,6 @@ class AdminViewModel @Inject constructor(
 
     fun sendResetLink(member: UserProfile) =
         action("Link za novu lozinku poslan na ${member.email}.") { admin.sendResetLink(member.email) }
-
-    fun setTempPassword(member: UserProfile) = action {
-        _tempPassword.value = member.uid to admin.setTempPassword(member.uid)
-    }
 
     fun addStaff(email: String) = action("$email je sada radnik.") { admin.setRole(email, Role.STAFF) }
 

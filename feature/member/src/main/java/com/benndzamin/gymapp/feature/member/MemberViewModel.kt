@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.benndzamin.gymapp.core.data.model.CheckIn
 import com.benndzamin.gymapp.core.data.model.GymInfo
 import com.benndzamin.gymapp.core.data.model.Membership
-import com.benndzamin.gymapp.core.data.model.Role
 import com.benndzamin.gymapp.core.data.model.UserProfile
 import com.benndzamin.gymapp.core.data.repo.AuthRepository
 import com.benndzamin.gymapp.core.data.repo.GymRepository
@@ -81,14 +80,6 @@ class MemberViewModel @Inject constructor(
         viewModelScope.launch {
             auth.signOut()
             onDone()
-        }
-    }
-
-    fun bootstrapAdmin(onRole: (Role) -> Unit) {
-        viewModelScope.launch {
-            runCatching { auth.bootstrapAdmin() }
-                .onSuccess(onRole)
-                .onFailure { _message.value = it.userMessage() }
         }
     }
 

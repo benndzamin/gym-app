@@ -10,31 +10,33 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.benndzamin.gymapp.core.data.di.FUNCTIONS_REGION
-import com.google.firebase.functions.FirebaseFunctions
-import kotlinx.coroutines.tasks.await
+import com.benndzamin.gymapp.core.data.repo.CheckInRepository
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import java.util.concurrent.TimeUnit
 
 /**
- * Sken napravljen bez interneta. Šalje se serveru čim se mreža vrati.
- * Server provjerava kod za vrijeme SKENIRANJA (scannedAt), a isti requestId ne upisuje dva ulaska.
+ * Sken napravljen bez interneta. Provjerava se i upisuje čim se mreža vrati.
+ * Kod se provjerava za vrijeme SKENIRANJA (scannedAt), a isti requestId ne upisuje dva ulaska.
  */
 class PendingCheckInWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+
+    @EntryPoint
+    @InstallIn(SingletonComponent::class)
+    interface Dependencies {
+        fun checkIns(): CheckInRepository
+    }
 
     override suspend fun doWork(): Result {
         val payload = inputData.getString(KEY_PAYLOAD)
         val uid = inputData.getString(KEY_UID)
         val requestId = inputData.getString(KEY_REQUEST_ID) ?: return Result.failure()
         val scannedAt = inputData.getLong(KEY_SCANNED_AT, System.currentTimeMillis())
-        val data = buildMap<String, Any> {
-            payload?.let { put("payload", it) }
-            uid?.let { put("uid", it) }
-            put("requestId", requestId)
-            put("scannedAt", scannedAt)
-        }
-        return runCatching {
-            FirebaseFunctions.getInstance(FUNCTIONS_REGION).getHttpsCallable("checkIn").call(data).await()
-        }.fold(onSuccess = { Result.success() }, onFailure = { if (runAttemptCount < 20) Result.retry() else Result.failure() })
+        val checkIns = EntryPointAccessors.fromApplication(applicationContext, Dependencies::class.java).checkIns()
+        return runCatching { checkIns.checkIn(payload, uid, requestId, scannedAt) }
+            .fold(onSuccess = { Result.success() }, onFailure = { if (runAttemptCount < 20) Result.retry() else Result.failure() })
     }
 
     companion object {

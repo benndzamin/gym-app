@@ -26,3 +26,5 @@ ui-debug.log
 
 # Firebase konfiguracija: svako dodaje svoju (vidi README)
 app/google-services.json
+
+functions/.env*

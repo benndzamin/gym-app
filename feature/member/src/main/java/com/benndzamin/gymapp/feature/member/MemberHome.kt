@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.benndzamin.gymapp.core.data.model.Role
 import com.benndzamin.gymapp.core.designsystem.component.GymIcons
 import com.benndzamin.gymapp.core.designsystem.component.GymNavBar
 import com.benndzamin.gymapp.core.designsystem.component.NavItem
@@ -41,7 +40,6 @@ fun MemberHome(
     versionName: String,
     onChangePassword: () -> Unit,
     onSignedOut: () -> Unit,
-    onRoleChanged: (Role) -> Unit,
     vm: MemberViewModel = hiltViewModel(),
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -71,7 +69,6 @@ fun MemberHome(
                 versionName = versionName,
                 onChangePassword = onChangePassword,
                 onSignedOut = onSignedOut,
-                onRoleChanged = onRoleChanged,
             )
         }
     }

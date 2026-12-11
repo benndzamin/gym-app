@@ -87,7 +87,6 @@ fun AdminHome(
     val snackbar = remember { SnackbarHostState() }
     val message by vm.message.collectAsStateWithLifecycle()
     val selected by staffVm.selected.collectAsStateWithLifecycle()
-    val tempPassword by vm.tempPassword.collectAsStateWithLifecycle()
 
     LaunchedEffect(message) {
         message?.let {
@@ -126,14 +125,7 @@ fun AdminHome(
     selected?.let { member ->
         MemberSheet(vm = staffVm, member = member, onDismiss = { staffVm.select(null) }) {
             SectionLabel("Lozinka · na zahtjev člana")
-            val pwd = tempPassword?.takeIf { it.first == member.uid }?.second
-            if (pwd != null) {
-                MessageBanner("Privremena lozinka: $pwd\nČlan je mora promijeniti pri prvoj prijavi.", Tone.Warning)
-                Spacer(Modifier.height(8.dp))
-            }
             GymOutlinedButton("Pošalji link za novu lozinku", onClick = { vm.sendResetLink(member) }, icon = GymIcons.Mail)
-            Spacer(Modifier.height(8.dp))
-            GymOutlinedButton("Postavi privremenu lozinku", onClick = { vm.setTempPassword(member) }, icon = GymIcons.Lock)
         }
     }
 }
