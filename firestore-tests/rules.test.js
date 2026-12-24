@@ -346,6 +346,41 @@ test('glavni admin mijenja podatke i datum člana, a osoblje ne može datum bez 
   await assertFails(updateDoc(doc(db('ownerA'), 'gyms/A/members/maja'), { activeUntil: soon(99) }));
 });
 
+test('probne ljude pravi samo glavni admin, i samo s probnom prijavom', async () => {
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'testAccounts/proba1'), { email: 'proba-clan1-1@example.com' }));
+  const add = (as, uid) => {
+    const d = db(as);
+    const b = writeBatch(d);
+    b.set(doc(d, `users/${uid}`), person(uid, { homeGymId: 'A' }));
+    b.set(doc(d, `gyms/A/members/${uid}`), member(uid, 50));
+    b.set(doc(d, `gyms/A/payments/${uid}`), payment(uid, 'ownerA', soon(10)));
+    return b.commit();
+  };
+  await assertSucceeds(add('boss', 'proba1'));
+  await assertFails(add('boss', 'stvarna'));
+  await assertFails(add('ownerA', 'proba1'));
+});
+
+test('probna prijava ulazi bez potvrde e-maila samo ako je odobri glavni admin', async () => {
+  const email = 'proba-radnik-01@example.com';
+  const tester = (uid, address = email) => env.authenticatedContext(uid, { email: address, email_verified: false }).firestore();
+  const mark = (as, uid, address = email) => setDoc(doc(as, `testAccounts/${uid}`), { email: address, at: Timestamp.now() });
+
+  await assertFails(mark(tester('t'), 't'));
+  await assertFails(mark(db('ownerA'), 't'));
+  await assertFails(mark(db('boss'), 't', 'stvarna@primjer.ba'));
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'gyms/A/staff/t'), staff('worker')));
+  await assertFails(getDocs(collection(tester('t'), 'gyms/A/members')));
+  await assertSucceeds(mark(db('boss'), 't'));
+  await assertSucceeds(getDocs(collection(tester('t'), 'gyms/A/members')));
+  await assertFails(getDocs(collection(tester('t'), 'gyms/B/members')));
+
+  // Probna prijava ne može biti glavni admin, a oznaka ne vrijedi za drugu adresu.
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'platformAdmins/t'), {}));
+  await assertFails(getDocs(collection(tester('t'), 'gyms')));
+  await assertFails(getDocs(collection(tester('t', 'neko@primjer.ba'), 'gyms/A/members')));
+});
+
 test('vlasnik ukloni člana, pa član opet nema teretanu', async () => {
   const run = (as) => {
     const d = db(as);

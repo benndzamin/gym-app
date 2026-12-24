@@ -6,6 +6,7 @@ rules_version = '2';
 //   platformAdmins/{uid}        glavni admin; dodaje se samo ručno u Firebase konzoli (vidi README)
 //   users/{uid}                 osoba; homeGymId = teretana koju vidi kao član, staffGymId = gdje radi
 //   gymAccounts/{uid}           račun koji je napravila teretana, pa ne traži potvrdu e-maila
+//   testAccounts/{uid}          probna prijava koju je napravio glavni admin (samo adrese proba-...@example.com)
 //   gymRequests/{uid}           prijava teretane, najviše jedna po računu
 //   gyms/{gymId}                teretana: podaci, izgled, paket i opcije
 //     state/counters            broj radnika i članova (za ograničenja paketa)
@@ -16,7 +17,13 @@ service cloud.firestore {
     // ---------- pomoćne funkcije ----------
 
     function signedIn() { return request.auth != null; }
-    function verified() { return signedIn() && request.auth.token.email_verified == true; }
+    function emailVerified() { return signedIn() && request.auth.token.email_verified == true; }
+    function isTestEmail(email) { return email.matches('proba-[a-z0-9-]+@example[.]com'); }
+    // Adresa probne prijave ne postoji, pa se ne može potvrditi. Zato je odobrava glavni admin.
+    function verified() {
+      return emailVerified() || (signedIn() && isTestEmail(request.auth.token.email)
+        && exists(/databases/$(database)/documents/testAccounts/$(request.auth.uid)));
+    }
     function me() { return request.auth.uid; }
     function isSelf(uid) { return signedIn() && me() == uid; }
     function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
@@ -30,8 +37,10 @@ service cloud.firestore {
     function blocked(uid) { return exists(/databases/$(database)/documents/blocked/$(uid)); }
 
     function isPlatform() {
-      return verified() && exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid));
+      return emailVerified() && exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid));
     }
+    // Probni ljudi iz probne verzije aplikacije.
+    function isTestPerson(uid) { return exists(/databases/$(database)/documents/testAccounts/$(uid)); }
     function gymActive(g) { return get(gymPath(g)).data.status == 'active'; }
 
     // Radi u teretani [g], a teretana je odobrena i nije blokirana.
@@ -95,6 +104,8 @@ service cloud.firestore {
         && request.resource.data.name is string
         && request.resource.data.name.size() <= 80;
 
+      allow create: if isPlatform() && isTestPerson(uid);
+
       // Teretana se članu pojavi samo zajedno s upisanom važećom članarinom.
       function joinsByPayment() {
         let g = request.resource.data.homeGymId;
@@ -150,6 +161,15 @@ service cloud.firestore {
         && canTakePayments(request.resource.data.gymId)
         && get(userPath(uid)).data.get('addedByGym', null) == request.resource.data.gymId;
       allow delete: if isPlatform();
+    }
+
+    // Probne prijave ulaze bez potvrde e-maila. Kad se obrišu, ovo pravilo više nikome ništa ne dopušta.
+    match /testAccounts/{uid} {
+      allow get: if isSelf(uid) || isPlatform();
+      allow list, delete: if isPlatform();
+      allow create: if isPlatform()
+        && request.resource.data.keys().hasOnly(['email', 'at'])
+        && isTestEmail(request.resource.data.email);
     }
 
     // E-mail -> uid, da radnik nađe osobu po tačnom e-mailu bez pregledanja svih korisnika.
@@ -299,6 +319,7 @@ service cloud.firestore {
         }
         allow get: if isSelf(uid) || worksAt(gymId) || isPlatform();
         allow list: if worksAt(gymId) || isPlatform();
+        allow create: if isPlatform() && isTestPerson(uid);
         allow create: if canTakePayments(gymId)
           && request.resource.data.keys().hasOnly(['name', 'nameLower', 'email', 'phone', 'memberNo',
                'activeUntil', 'planId', 'planName', 'lastPaymentId', 'joinedAt'])
@@ -337,6 +358,7 @@ service cloud.firestore {
       match /payments/{id} {
         allow read: if worksAt(gymId) || isPlatform()
           || (signedIn() && resource.data.uid == me());
+        allow create: if isPlatform() && isTestPerson(request.resource.data.uid);
         allow create: if canTakePayments(gymId)
           && request.resource.data.createdBy == me()
           && request.resource.data.uid is string

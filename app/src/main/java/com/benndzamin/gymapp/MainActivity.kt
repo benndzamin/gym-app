@@ -158,6 +158,7 @@ private fun GymNavHost(startDestination: String, root: RootViewModel) {
         }
         composable(Routes.PLATFORM) {
             PlatformHome(onChangePassword = { nav.navigate(Routes.CHANGE_PASSWORD) }, onSignedOut = signedOut)
+            TestDataFill()
         }
     }
 }

@@ -53,6 +53,7 @@ users/{uid}               osoba; homeGymId = gdje je član, staffGymId = gdje ra
 emailIndex/{email}        pronalazak osobe po e-mailu
 qrSecrets/{uid}           ključ za kod za ulaz
 gymAccounts/{uid}         račun koji je napravila teretana, ulazi bez potvrde e-maila
+testAccounts/{uid}        probna prijava, označava je samo glavni admin
 gymRequests/{uid}         prijave teretana, jedna po računu
 packages/{ključ}          izmijenjeni paketi
 blocked/{uid}             blokirani i obrisani računi
@@ -131,6 +132,12 @@ Logo se **za sada ne koristi** u aplikaciji. Mjesto za njega:
 - **`app/src/main/res/drawable-nodpi/logo.jpg`**: logo je već ovdje (premješten iz korijena projekta). U kodu je dostupan kao `R.drawable.logo`. Za ikonu je bolji PNG s providnom pozadinom, ako ga imaš.
 - **Ikona aplikacije i splash**: sada je privremena QR ikona (`app/src/main/res/drawable/ic_launcher_foreground.xml` i `ic_splash.xml`). Kad bude vrijeme: Android Studio > desni klik na `app` > **New > Image Asset** > Launcher Icons (Adaptive), izaberi logo. Za splash zamijeni `ic_splash.xml` (ikona 108 dp, sadržaj u sredini 72 dp).
 
+## Probni podaci
+
+Debug verzija sama jednom napuni bazu kad je otvori glavni admin: 10 teretana (`gyms/proba-01` do `proba-10`), 99 ljudi s prijavom `proba-...@example.com` i lozinkom iz `TestData.kt`. Prijave su zapisane u `testAccounts` i ulaze bez potvrde e-maila. Release verzija ovo nema.
+
+**Prije prvih pravih teretana ovo se mora obrisati** (`TestData.remove`), jer je lozinka svima poznata.
+
 ## Testovi
 
 ```bash
@@ -142,7 +149,7 @@ Test cijelog puta (prijava teretane, odobrenje, uplata, ulaz, brisanje) radi s l
 
 ```bash
 firebase emulators:start --only auth,firestore --project demo-gym
-./gradlew :core:data:testDebugUnitTest
+./gradlew :core:data:testDebugUnitTest :app:testDebugUnitTest
 ```
 
 ## Šta slijedi
