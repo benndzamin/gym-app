@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
                 val start by root.start.collectAsStateWithLifecycle()
                 splash.setKeepOnScreenCondition { root.start.value == null }
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-                    start?.let { GymNavHost(startDestination = it, root = root) }
+                    TestBuildFrame { start?.let { GymNavHost(startDestination = it, root = root) } }
                 }
             }
         }
@@ -158,7 +158,6 @@ private fun GymNavHost(startDestination: String, root: RootViewModel) {
         }
         composable(Routes.PLATFORM) {
             PlatformHome(onChangePassword = { nav.navigate(Routes.CHANGE_PASSWORD) }, onSignedOut = signedOut)
-            TestDataFill()
         }
     }
 }

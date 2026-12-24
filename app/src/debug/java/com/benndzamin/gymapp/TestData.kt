@@ -22,6 +22,7 @@ import java.util.Date
 import javax.inject.Inject
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 
 /**
  * Deset izmišljenih teretana za isprobavanje, s ID-om "proba-01" do "proba-10".
@@ -35,6 +36,15 @@ class TestData @Inject constructor(
     private val db: FirebaseFirestore,
     private val platform: PlatformRepository,
 ) {
+    /** Šta se trenutno radi, da se kod greške vidi gdje je stalo. */
+    var step = ""
+        private set
+
+    private suspend fun <T> step(name: String, block: suspend () -> T): T {
+        step = name
+        return withTimeout(STEP_TIMEOUT_MS) { block() }
+    }
+
     private val marks get() = db.collection("testAccounts")
 
     /**
@@ -42,22 +52,24 @@ class TestData @Inject constructor(
      * a ono što glavni admin kasnije obriše ne vraća se.
      */
     suspend fun fill(onProgress: (done: Int, total: Int) -> Unit): Boolean {
-        val marked = marks.get(Source.SERVER).await().documents
+        val marked = step("čitanje probnih prijava") { marks.get(Source.SERVER).await().documents }
         if (marked.any { it.id == FINISHED }) return false
         val uids = marked.associate { it.getString("email").orEmpty() to it.id }.toMutableMap()
 
-        val packages = platform.packages().first()
+        val packages = step("čitanje paketa") { platform.packages().first() }
         val total = GYMS.sumOf { it.people.size }
         var done = 0
         GYMS.forEachIndexed { i, gym ->
             onProgress(done, total)
             val people = gym.people.map { person ->
-                val uid = uids.getOrPut(person.email) { createLogin(person.email) }
+                val uid = uids.getOrPut(person.email) { step("nova prijava ${person.email}") { createLogin(person.email) } }
                 person.also { it.uid = uid }
             }
             fillGym(i, gym, people, packages.getValue(gym.pkg)) { onProgress(++done, total) }
         }
-        marks.document(FINISHED).set(mapOf("email" to "proba-gotovo@example.com", "at" to FieldValue.serverTimestamp())).await()
+        step("završetak") {
+            marks.document(FINISHED).set(mapOf("email" to "proba-gotovo@example.com", "at" to FieldValue.serverTimestamp())).await()
+        }
         return true
     }
 
@@ -65,7 +77,8 @@ class TestData @Inject constructor(
         val gymRef = db.collection("gyms").document("proba-%02d".format(index + 1))
         val owner = people.first { it.job == Job.OWNER }
         val members = people.filter { it.job == Job.MEMBER }
-        if (!gymRef.get(Source.SERVER).await().exists()) {
+        val gymExists = step("teretana ${gym.name}") { gymRef.get(Source.SERVER).await().exists() }
+        if (!gymExists) {
             val batch = db.batch()
             batch.set(
                 gymRef,
@@ -95,12 +108,14 @@ class TestData @Inject constructor(
                 ),
             )
             PLANS.forEach { batch.set(gymRef.collection("plans").document(it.id), it.data()) }
-            batch.commit().await()
+            step("teretana ${gym.name}") { batch.commit().await() }
         }
         for (person in people) {
             // Osoba i njeno mjesto u teretani upisuju se u istom koraku, pa je dovoljno provjeriti profil.
-            if (!db.collection("users").document(person.uid).get(Source.SERVER).await().exists()) {
-                if (person.job == Job.MEMBER) addMember(gymRef, members.indexOf(person), person, owner) else addStaff(gymRef, person)
+            step("upis osobe ${person.email}") {
+                if (!db.collection("users").document(person.uid).get(Source.SERVER).await().exists()) {
+                    if (person.job == Job.MEMBER) addMember(gymRef, members.indexOf(person), person, owner) else addStaff(gymRef, person)
+                }
             }
             onAdded()
         }
@@ -290,6 +305,7 @@ class TestData @Inject constructor(
 
         // Ukupno 99 prijava, jer Firebase dopušta 100 novih na sat.
         private const val MEMBERS = 8
+        private const val STEP_TIMEOUT_MS = 30_000L
         private const val DAY_MS = 24L * 60 * 60 * 1000
 
         private val PLANS = listOf(TestPlan("mjesecna", "Mjesečna", 50.0, 30), TestPlan("godisnja", "Godišnja", 420.0, 365))
