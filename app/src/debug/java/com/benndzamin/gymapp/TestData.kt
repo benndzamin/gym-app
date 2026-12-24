@@ -15,11 +15,13 @@ import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.WriteBatch
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Date
 import javax.inject.Inject
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
@@ -218,9 +220,22 @@ class TestData @Inject constructor(
             auth.signInWithEmailAndPassword(email, PASSWORD).await().user
         } ?: error("Prijava $email nije napravljena.")
         val index = otherDb.collection("emailIndex").document(email)
-        if (!index.get(Source.SERVER).await().exists()) index.set(mapOf("uid" to user.uid)).await()
+        retryDenied { if (!index.get(Source.SERVER).await().exists()) index.set(mapOf("uid" to user.uid)).await() }
         marks.document(user.uid).set(mapOf("email" to email, "at" to FieldValue.serverTimestamp())).await()
         user.uid
+    }
+
+    /** Odmah nakon promjene prijave baza nakratko može vidjeti prethodnu osobu i odbiti upis. */
+    private suspend fun retryDenied(block: suspend () -> Unit) {
+        repeat(DENIED_RETRIES) { attempt ->
+            try {
+                return block()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+                delay(500L * (attempt + 1))
+            }
+        }
+        block()
     }
 
     /** Odvojena Firebase instanca, da glavni admin ostane prijavljen. */
@@ -305,6 +320,7 @@ class TestData @Inject constructor(
 
         // Ukupno 99 prijava, jer Firebase dopušta 100 novih na sat.
         private const val MEMBERS = 8
+        private const val DENIED_RETRIES = 4
         private const val STEP_TIMEOUT_MS = 30_000L
         private const val DAY_MS = 24L * 60 * 60 * 1000
 

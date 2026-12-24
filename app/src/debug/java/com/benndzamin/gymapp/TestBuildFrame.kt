@@ -90,7 +90,7 @@ class TestBuildViewModel @Inject constructor(
 
     private fun explain(e: Exception): String = when {
         e is FirebaseFirestoreException && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-            "Punjenje nije uspjelo: baza još ima stara pravila. Objavi pravila-baze-4 u Firebase konzoli."
+            "Baza je odbila upis. Pokušaj ponovo, a ako se ponovi na istom mjestu, provjeri jesu li objavljena zadnja pravila."
         e is FirebaseTooManyRequestsException ->
             "Firebase dopušta 100 novih računa na sat. Dodano je sačuvano, nastavi za sat vremena."
         e is TimeoutCancellationException || e is FirebaseNetworkException -> "Punjenje nije uspjelo: Firebase ne odgovara. Provjeri internet."
