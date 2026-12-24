@@ -1,5 +1,6 @@
 package com.benndzamin.gymapp.feature.auth
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,13 +30,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.benndzamin.gymapp.core.data.model.Role
 import com.benndzamin.gymapp.core.designsystem.component.GymButton
+import com.benndzamin.gymapp.core.designsystem.component.GymCard
+import com.benndzamin.gymapp.core.designsystem.component.GymIcon
+import com.benndzamin.gymapp.core.designsystem.component.GymIcons
 import com.benndzamin.gymapp.core.designsystem.component.GymOutlinedButton
 import com.benndzamin.gymapp.core.designsystem.component.GymTextButton
 import com.benndzamin.gymapp.core.designsystem.component.GymTextField
 import com.benndzamin.gymapp.core.designsystem.component.MessageBanner
-import com.benndzamin.gymapp.core.designsystem.component.StatusPill
 import com.benndzamin.gymapp.core.designsystem.component.Tone
 import com.benndzamin.gymapp.core.designsystem.theme.GymColors
 
@@ -69,7 +71,7 @@ private fun Title(eyebrow: String?, title: String, subtitle: String) {
 
 @Composable
 fun LoginScreen(
-    onSignedIn: (Role) -> Unit,
+    onSignedIn: () -> Unit,
     onNeedsVerification: () -> Unit,
     onRegister: () -> Unit,
     onForgotPassword: () -> Unit,
@@ -81,7 +83,7 @@ fun LoginScreen(
 
     AuthScaffold {
         Spacer(Modifier.height(24.dp))
-        Title("MOJA TERETANA", "Dobro došli nazad", "Prijavite se da otvorite svoj ulazni QR kod.")
+        Title("GYM APP", "Prijavi se", "Izgled tvoje teretane učita se čim uđeš.")
         GymTextField(email, { email = it }, "E-mail", keyboardType = KeyboardType.Email)
         Spacer(Modifier.height(12.dp))
         GymTextField(password, { password = it }, "Lozinka", password = true)
@@ -95,21 +97,50 @@ fun LoginScreen(
         GymButton("Prijavi se", onClick = {
             vm.signIn(email, password) { result ->
                 when (result) {
-                    is AuthResult.SignedIn -> onSignedIn(result.role)
+                    AuthResult.SignedIn -> onSignedIn()
                     AuthResult.NeedsVerification -> onNeedsVerification()
                 }
             }
         }, loading = state.loading)
         Spacer(Modifier.height(24.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Text("Nemate račun?", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-            GymTextButton("Registrujte se", onRegister)
+            Text("Nemaš račun?", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            GymTextButton("Registruj se", onRegister)
+        }
+    }
+}
+
+@Composable
+fun RegisterChoiceScreen(onMember: () -> Unit, onGymOwner: () -> Unit, onBackToLogin: () -> Unit) {
+    AuthScaffold {
+        Title(null, "Kako želiš koristiti aplikaciju?", "Oba računa su besplatna.")
+        ChoiceCard("Ja sam član", "Članstvo dobijaš kad platiš na recepciji.", GymIcons.Person, onMember)
+        Spacer(Modifier.height(12.dp))
+        ChoiceCard("Imam teretanu", "Prijavljujem svoju teretanu na odobrenje.", GymIcons.Gym, onGymOwner)
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Text("Već imaš račun?", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            GymTextButton("Prijavi se", onBackToLogin)
+        }
+    }
+}
+
+@Composable
+private fun ChoiceCard(title: String, text: String, @DrawableRes icon: Int, onClick: () -> Unit) {
+    GymCard(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GymIcon(icon, null, tint = MaterialTheme.colorScheme.primary, size = 32.dp)
+            Column(Modifier.padding(start = 16.dp)) {
+                Text(title, style = MaterialTheme.typography.titleLarge)
+                Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
 
 @Composable
 fun RegisterScreen(
+    ownsGym: Boolean,
     onRegistered: () -> Unit,
     onBackToLogin: () -> Unit,
     vm: RegisterViewModel = hiltViewModel(),
@@ -122,7 +153,11 @@ fun RegisterScreen(
     var accepted by rememberSaveable { mutableStateOf(false) }
 
     AuthScaffold {
-        Title("REGISTRACIJA", "Napravi račun", "E-mail koristimo za potvrdu računa i za oporavak lozinke.")
+        Title(
+            null,
+            "Napravi račun",
+            if (ownsGym) "Prvo tvoj račun, a zatim podaci o teretani." else "E-mail koristimo za potvrdu računa i za oporavak lozinke.",
+        )
         GymTextField(name, { name = it }, "Ime i prezime")
         Spacer(Modifier.height(12.dp))
         GymTextField(email, { email = it }, "E-mail", keyboardType = KeyboardType.Email)
@@ -136,14 +171,14 @@ fun RegisterScreen(
                 onCheckedChange = { accepted = it },
                 colors = CheckboxDefaults.colors(checkedColor = GymColors.Lime, checkmarkColor = GymColors.OnLime),
             )
-            Text("Prihvatam pravila teretane i obradu podataka", style = MaterialTheme.typography.bodyMedium)
+            Text("Prihvatam pravila i obradu podataka", style = MaterialTheme.typography.bodyMedium)
         }
         Spacer(Modifier.height(8.dp))
         state.error?.let {
             MessageBanner(it, Tone.Error)
             Spacer(Modifier.height(12.dp))
         }
-        GymButton("Registruj se", onClick = { vm.register(name, email, phone, password, accepted, onRegistered) }, loading = state.loading)
+        GymButton("Registruj se", onClick = { vm.register(name, email, phone, password, accepted, ownsGym, onRegistered) }, loading = state.loading)
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Text("Već imaš račun?", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
@@ -154,7 +189,7 @@ fun RegisterScreen(
 
 @Composable
 fun VerifyEmailScreen(
-    onVerified: (Role) -> Unit,
+    onVerified: () -> Unit,
     onSignedOut: () -> Unit,
     vm: VerifyEmailViewModel = hiltViewModel(),
 ) {
@@ -177,16 +212,6 @@ fun VerifyEmailScreen(
         GymOutlinedButton("Pošalji ponovo", onClick = vm::resend)
         Spacer(Modifier.height(12.dp))
         GymTextButton("Pogrešan e-mail? Odjavi se", onClick = { vm.signOut(onSignedOut) })
-        Spacer(Modifier.height(24.dp))
-        Text("Nakon potvrde", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Uplati članarinu na recepciji. Radnik je aktivira i od tada tvoj QR kod otvara ulaz.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(8.dp))
-        StatusPill("Status članarine: čeka uplatu", Tone.Warning)
     }
 }
 
@@ -209,7 +234,7 @@ fun ForgotPasswordScreen(onBack: () -> Unit, vm: ForgotPasswordViewModel = hiltV
             GymButton("Pošalji link", onClick = { vm.send(email) }, loading = state.loading)
             Spacer(Modifier.height(16.dp))
             MessageBanner(
-                "Nemaš pristup e-mailu? Javi se na recepciju, administrator ti može poslati link ili postaviti privremenu lozinku.",
+                "Nemaš pristup e-mailu? Javi se na recepciju svoje teretane.",
                 Tone.Neutral,
             )
         } else {
@@ -223,9 +248,8 @@ fun ForgotPasswordScreen(onBack: () -> Unit, vm: ForgotPasswordViewModel = hiltV
 
 @Composable
 fun ChangePasswordScreen(
-    forced: Boolean,
     onDone: () -> Unit,
-    onBack: (() -> Unit)?,
+    onBack: () -> Unit,
     vm: ChangePasswordViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -234,12 +258,8 @@ fun ChangePasswordScreen(
     var repeat by rememberSaveable { mutableStateOf("") }
 
     AuthScaffold {
-        Title(
-            null,
-            "Nova lozinka",
-            if (forced) "Prijavio/la si se privremenom lozinkom. Postavi svoju lozinku da nastaviš." else "Promijeni lozinku svog računa.",
-        )
-        GymTextField(current, { current = it }, if (forced) "Privremena lozinka" else "Trenutna lozinka", password = true)
+        Title(null, "Nova lozinka", "Promijeni lozinku svog računa.")
+        GymTextField(current, { current = it }, "Trenutna lozinka", password = true)
         Spacer(Modifier.height(12.dp))
         GymTextField(new, { new = it }, "Nova lozinka", password = true)
         Spacer(Modifier.height(12.dp))
@@ -254,10 +274,8 @@ fun ChangePasswordScreen(
             Spacer(Modifier.height(12.dp))
         }
         GymButton("Sačuvaj lozinku", onClick = { vm.change(current, new, repeat, onDone) }, loading = state.loading)
-        if (onBack != null) {
-            Spacer(Modifier.height(12.dp))
-            GymTextButton("Nazad", onBack)
-        }
+        Spacer(Modifier.height(12.dp))
+        GymTextButton("Nazad", onBack)
     }
 }
 

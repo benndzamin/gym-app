@@ -3,15 +3,16 @@ package com.benndzamin.gymapp.feature.member
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.benndzamin.gymapp.core.data.model.CheckIn
-import com.benndzamin.gymapp.core.data.model.GymInfo
+import com.benndzamin.gymapp.core.data.model.Gym
+import com.benndzamin.gymapp.core.data.model.Member
 import com.benndzamin.gymapp.core.data.model.Membership
-import com.benndzamin.gymapp.core.data.model.UserProfile
 import com.benndzamin.gymapp.core.data.repo.AuthRepository
 import com.benndzamin.gymapp.core.data.repo.GymRepository
 import com.benndzamin.gymapp.core.data.repo.MemberRepository
 import com.benndzamin.gymapp.core.data.repo.QrRepository
 import com.benndzamin.gymapp.core.data.util.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +20,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 sealed interface QrState {
     data object Loading : QrState
@@ -30,17 +30,17 @@ sealed interface QrState {
 @HiltViewModel
 class MemberViewModel @Inject constructor(
     private val members: MemberRepository,
-    private val gym: GymRepository,
+    private val gyms: GymRepository,
     private val qr: QrRepository,
     private val auth: AuthRepository,
 ) : ViewModel() {
 
-    val profile: StateFlow<UserProfile?> = members.myProfile()
+    val profile: StateFlow<Member?> = members.myProfile()
         .catch { }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val gymInfo: StateFlow<GymInfo?> = gym.gymInfo()
-        .catch { emit(GymInfo()) }
+    val gym: StateFlow<Gym?> = gyms.gym()
+        .catch { }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val memberships: StateFlow<List<Membership>?> = members.myMemberships()

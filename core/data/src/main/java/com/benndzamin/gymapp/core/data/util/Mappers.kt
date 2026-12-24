@@ -2,24 +2,78 @@ package com.benndzamin.gymapp.core.data.util
 
 import com.benndzamin.gymapp.core.data.model.CheckIn
 import com.benndzamin.gymapp.core.data.model.CheckInStatus
+import com.benndzamin.gymapp.core.data.model.Gym
 import com.benndzamin.gymapp.core.data.model.GymInfo
+import com.benndzamin.gymapp.core.data.model.GymRequest
+import com.benndzamin.gymapp.core.data.model.Member
 import com.benndzamin.gymapp.core.data.model.Membership
 import com.benndzamin.gymapp.core.data.model.OpeningHours
+import com.benndzamin.gymapp.core.data.model.Person
 import com.benndzamin.gymapp.core.data.model.Plan
-import com.benndzamin.gymapp.core.data.model.Role
-import com.benndzamin.gymapp.core.data.model.UserProfile
+import com.benndzamin.gymapp.core.data.model.StaffMember
+import com.benndzamin.gymapp.core.domain.GymPackage
+import com.benndzamin.gymapp.core.domain.GymSettings
+import com.benndzamin.gymapp.core.domain.GymStatus
+import com.benndzamin.gymapp.core.domain.RequestStatus
+import com.benndzamin.gymapp.core.domain.StaffRole
 import com.google.firebase.firestore.DocumentSnapshot
 
-fun DocumentSnapshot.toUserProfile(): UserProfile = UserProfile(
+fun DocumentSnapshot.toPerson(): Person = Person(
     uid = id,
     name = str("name"),
     email = str("email"),
     phone = str("phone"),
-    role = Role.fromClaim(getString("role")) ?: Role.MEMBER,
+    homeGymId = getString("homeGymId"),
+    staffGymId = getString("staffGymId"),
+    createdAt = millis("createdAt"),
+)
+
+fun DocumentSnapshot.toMember(): Member = Member(
+    uid = id,
+    name = str("name"),
+    email = str("email"),
+    phone = str("phone"),
     memberNo = getLong("memberNo"),
     activeUntil = millis("activeUntil"),
     planName = getString("planName"),
-    mustChangePassword = getBoolean("mustChangePassword") == true,
+    joinedAt = millis("joinedAt"),
+)
+
+fun DocumentSnapshot.toStaffMember(): StaffMember? = StaffRole.fromKey(getString("role"))?.let { role ->
+    StaffMember(
+        uid = id,
+        name = str("name"),
+        email = str("email"),
+        role = role,
+        paymentsAllowed = getBoolean("canTakePayments") == true,
+        manualEntryAllowed = getBoolean("canEnterManually") == true,
+    )
+}
+
+fun DocumentSnapshot.toGym(): Gym = Gym(
+    id = id,
+    info = toGymInfo(),
+    status = GymStatus.fromKey(getString("status")),
+    pkg = GymPackage.fromKey(getString("package")) ?: GymPackage.FREE,
+    settings = GymSettings.fromMap(get("settings") as? Map<*, *>),
+    requestedPackage = GymPackage.fromKey(getString("requestedPackage")),
+    ownerUid = str("ownerUid"),
+    ownerName = str("ownerName"),
+    ownerEmail = str("ownerEmail"),
+    createdAt = millis("createdAt"),
+)
+
+fun DocumentSnapshot.toGymRequest(): GymRequest = GymRequest(
+    uid = id,
+    gymName = str("gymName"),
+    city = str("city"),
+    address = str("address"),
+    phone = str("phone"),
+    companyId = str("companyId"),
+    ownerName = str("ownerName"),
+    ownerEmail = str("ownerEmail"),
+    status = RequestStatus.fromKey(getString("status")),
+    reason = getString("reason"),
     createdAt = millis("createdAt"),
 )
 

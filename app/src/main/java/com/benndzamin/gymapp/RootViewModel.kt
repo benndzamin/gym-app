@@ -2,76 +2,141 @@ package com.benndzamin.gymapp
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.benndzamin.gymapp.core.data.model.Role
+import com.benndzamin.gymapp.core.data.model.Account
+import com.benndzamin.gymapp.core.data.repo.AccountRepository
 import com.benndzamin.gymapp.core.data.repo.AuthRepository
-import com.benndzamin.gymapp.core.data.repo.MemberRepository
+import com.benndzamin.gymapp.core.data.repo.CachedSession
+import com.benndzamin.gymapp.core.data.repo.SessionStore
+import com.benndzamin.gymapp.core.domain.HomeScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.UUID
+import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import javax.inject.Inject
 
-/** Odlučuje koji ekran se otvara pri pokretanju. Dok je null, splash ostaje na ekranu. */
+/** Gdje aplikacija treba biti. [id] je nov za svaku promjenu, pa ista ruta može doći dva puta. */
+data class Destination(val id: String, val route: String, val gymName: String = "")
+
+/**
+ * Prati račun uživo i odlučuje koji se početni ekran otvara. Dok je [start] null, splash ostaje na ekranu.
+ * Kad osoblje upiše prvu uplatu, ekran "Nisi član" se sam zamijeni teretanom.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class RootViewModel @Inject constructor(
     private val auth: AuthRepository,
-    private val members: MemberRepository,
+    private val accounts: AccountRepository,
+    private val session: SessionStore,
 ) : ViewModel() {
 
     private val _start = MutableStateFlow<String?>(null)
     val start: StateFlow<String?> = _start.asStateFlow()
 
+    private val _destination = MutableStateFlow<Destination?>(null)
+    val destination: StateFlow<Destination?> = _destination.asStateFlow()
+
+    /** Šta je trenutno otvoreno, da se ekran ne resetuje kad se promijeni nešto nebitno (npr. napomena teretane). */
+    private var opened: CachedSession? = null
+
+    /** Uid čiji se račun prati. Prazno dok osoba nije prijavljena i dok e-mail nije potvrđen. */
+    private val watched = MutableStateFlow<String?>(null)
+
     init {
-        viewModelScope.launch { _start.value = decide() }
-    }
-
-    private suspend fun decide(): String {
-        val user = auth.currentUser ?: return Routes.LOGIN
-        if (!user.isEmailVerified) return Routes.VERIFY
-        // Zadnja uloga je zapamćena: ekran se otvara odmah, bez čekanja mreže.
-        val role = auth.cachedRole()
-            ?: runCatching { auth.resolveRole() }.getOrNull()
-            ?: return Routes.LOGIN
-        val mustChange = withTimeoutOrNull(1_500) {
-            runCatching { members.myProfile().first().mustChangePassword }.getOrNull()
-        } ?: false
-        return if (mustChange) Routes.FORCE_PASSWORD else Routes.home(role)
-    }
-
-    /** Osvježi ulogu sa servera u pozadini (npr. admin je promijenio ulogu). */
-    fun refreshRole(onChanged: (Role) -> Unit) {
         viewModelScope.launch {
-            val cached = auth.cachedRole()
-            val fresh = runCatching { auth.resolveRole() }.getOrNull() ?: return@launch
-            if (cached != null && fresh != cached) onChanged(fresh)
+            val user = auth.currentUser
+            when {
+                user == null -> _start.value = Routes.LOGIN
+                !user.isEmailVerified -> _start.value = Routes.VERIFY
+                else -> {
+                    // Zadnji ekran je zapamćen, pa se otvara odmah i bez interneta.
+                    opened = session.restore(user.uid)
+                    _start.value = opened?.let { Routes.home(it.screen) } ?: Routes.LOADING
+                    watched.value = user.uid
+                }
+            }
+        }
+        viewModelScope.launch {
+            watched.flatMapLatest { uid -> if (uid == null) emptyFlow() else watch(uid) }.collect { (uid, account) -> open(uid, account) }
         }
     }
 
-    suspend fun currentRole(): Role =
-        auth.cachedRole() ?: runCatching { auth.resolveRole() }.getOrDefault(Role.MEMBER)
+    private fun watch(uid: String): Flow<Pair<String, Account>> =
+        accounts.account(uid)
+            .distinctUntilChanged { a, b -> a.screen == b.screen && a.gym?.id == b.gym?.id }
+            .map { uid to it }
+            .retryWhen { _, attempt ->
+                delay((attempt + 1).coerceAtMost(6) * 5_000)
+                true
+            }
 
-    suspend fun mustChangePassword(): Boolean =
-        withTimeoutOrNull(3_000) { runCatching { members.myProfile().first().mustChangePassword }.getOrNull() } ?: false
+    private suspend fun open(uid: String, account: Account) {
+        // Pri odjavi baza zabrani čitanje prije nego što se praćenje ugasi.
+        if (auth.currentUser?.uid != uid) return
+        val next = CachedSession(account.screen, account.gym?.id)
+        val previous = opened
+        if (next == previous) return
+        session.save(uid, next)
+        opened = next
+        val joined = next.screen == HomeScreen.MEMBER && previous?.screen in WITHOUT_GYM
+        val route = if (joined) Routes.JOINED else Routes.home(next.screen)
+        // NO_GYM, čekanje i odbijena prijava su isti ekran, koji se sam osvježi.
+        if (previous != null && route == Routes.home(previous.screen) && next.gymId == previous.gymId) return
+        _destination.value = Destination(UUID.randomUUID().toString(), route, account.gym?.info?.name.orEmpty())
+    }
+
+    /** Nakon prijave ili potvrde e-maila. */
+    fun onSignedIn() {
+        opened = null
+        watched.value = auth.currentUser?.uid
+    }
+
+    fun onSignedOut() {
+        opened = null
+        watched.value = null
+        _destination.value = null
+    }
+
+    private companion object {
+        val WITHOUT_GYM = setOf(HomeScreen.NO_GYM, HomeScreen.REQUEST_PENDING, HomeScreen.REQUEST_REJECTED)
+    }
 }
 
 object Routes {
+    const val LOADING = "loading"
     const val LOGIN = "login"
-    const val REGISTER = "register"
+    const val REGISTER_CHOICE = "register_choice"
+    const val REGISTER_MEMBER = "register_member"
+    const val REGISTER_OWNER = "register_owner"
     const val VERIFY = "verify"
     const val FORGOT = "forgot"
     const val CHANGE_PASSWORD = "change_password"
-    const val FORCE_PASSWORD = "force_password"
+    const val NO_GYM = "no_gym"
+    const val JOINED = "joined"
     const val MEMBER = "member"
     const val STAFF = "staff"
     const val ADMIN = "admin"
     const val RECEPTION = "reception"
+    const val PLATFORM = "platform"
+    const val GYM_BLOCKED = "gym_blocked"
+    const val ACCOUNT_BLOCKED = "account_blocked"
 
-    fun home(role: Role) = when (role) {
-        Role.ADMIN -> ADMIN
-        Role.STAFF -> STAFF
-        Role.MEMBER -> MEMBER
+    fun home(screen: HomeScreen) = when (screen) {
+        HomeScreen.PLATFORM_ADMIN -> PLATFORM
+        HomeScreen.OWNER -> ADMIN
+        HomeScreen.WORKER -> STAFF
+        HomeScreen.MEMBER -> MEMBER
+        HomeScreen.GYM_BLOCKED -> GYM_BLOCKED
+        HomeScreen.ACCOUNT_BLOCKED -> ACCOUNT_BLOCKED
+        HomeScreen.NO_GYM, HomeScreen.REQUEST_PENDING, HomeScreen.REQUEST_REJECTED -> NO_GYM
     }
 }

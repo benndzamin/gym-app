@@ -170,6 +170,13 @@ test('radnik nađe osobu po e-mailu, ali ne može listati sve', async () => {
   await assertFails(getDocs(collection(w, 'emailIndex')));
   await assertFails(getDocs(collection(w, 'users')));
   await assertFails(getDoc(doc(db('maja'), 'emailIndex/novi@primjer.ba')));
+  await assertSucceeds(getDoc(doc(db('novi'), 'emailIndex/novi@primjer.ba')));
+});
+
+test('profil iz stare verzije (bez polja o teretani) može postati radnik i član', async () => {
+  await admin((d) => setDoc(doc(d, 'users/novi'), { name: 'novi', email: mail('novi'), role: 'member' }));
+  await assertSucceeds(hire('ownerB', 'novi', 'B', 1));
+  await assertSucceeds(firstPayment('ownerA', 'novi'));
 });
 
 test('prva uplata: teretana se pojavi članu (vlasnik)', () => assertSucceeds(firstPayment('ownerA', 'novi')));

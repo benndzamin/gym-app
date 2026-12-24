@@ -46,7 +46,7 @@ service cloud.firestore {
       return worksAt(g) && (get(staffPath(g, me())).data.role == 'owner'
         || get(staffPath(g, me())).data.canEnterManually == true);
     }
-    function myStaffGym() { return get(userPath(me())).data.staffGymId; }
+    function myStaffGym() { return get(userPath(me())).data.get('staffGymId', null); }
     function worksAnywhere() { return verified() && myStaffGym() != null && worksAt(myStaffGym()); }
 
     // ---------- glavni admin ----------
@@ -112,7 +112,7 @@ service cloud.firestore {
       function hired() {
         let g = request.resource.data.staffGymId;
         return changed().hasOnly(['staffGymId'])
-          && resource.data.staffGymId == null
+          && resource.data.get('staffGymId', null) == null
           && g is string
           && ownsGym(g)
           && existsAfter(staffPath(g, uid));
@@ -140,7 +140,7 @@ service cloud.firestore {
 
     // E-mail -> uid, da radnik nađe osobu po tačnom e-mailu bez pregledanja svih korisnika.
     match /emailIndex/{email} {
-      allow get: if isPlatform() || worksAnywhere();
+      allow get: if (signedIn() && email == request.auth.token.email) || isPlatform() || worksAnywhere();
       allow create: if signedIn()
         && email == request.auth.token.email
         && request.resource.data.keys().hasOnly(['uid'])

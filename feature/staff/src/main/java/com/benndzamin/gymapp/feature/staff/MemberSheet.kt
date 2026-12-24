@@ -30,7 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.benndzamin.gymapp.core.data.model.UserProfile
+import com.benndzamin.gymapp.core.data.model.Member
+import com.benndzamin.gymapp.core.data.model.Plan
 import com.benndzamin.gymapp.core.designsystem.Fmt
 import com.benndzamin.gymapp.core.designsystem.component.Avatar
 import com.benndzamin.gymapp.core.designsystem.component.GymButton
@@ -52,11 +53,12 @@ import com.benndzamin.gymapp.core.designsystem.theme.GymColors
 @Composable
 fun MemberSheet(
     vm: StaffViewModel,
-    member: UserProfile,
+    member: Member,
     onDismiss: () -> Unit,
     extra: @Composable () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val me by vm.me.collectAsStateWithLifecycle()
     val plans by vm.plans.collectAsStateWithLifecycle()
     val payments by vm.selectedPayments.collectAsStateWithLifecycle()
     val extend by vm.extend.collectAsStateWithLifecycle()
@@ -103,70 +105,36 @@ fun MemberSheet(
                 }
             }
             Spacer(Modifier.height(12.dp))
-            GymOutlinedButton("Ručni ulaz (bez QR koda)", onClick = {
-                vm.manualCheckIn(member.uid)
-                onDismiss()
-            }, icon = GymIcons.Inside)
+            if (me?.canEnterManually == true) {
+                GymOutlinedButton("Upiši ulaz bez koda", onClick = {
+                    vm.manualCheckIn(member.uid)
+                    onDismiss()
+                }, icon = GymIcons.Inside)
+            }
 
-            SectionLabel("Produži članarinu")
-            if (plans.isEmpty()) {
-                MessageBanner("Nema vrsta članarina. Administrator ih dodaje u kartici Članarine.", Tone.Warning)
-            }
-            plans.forEach { p ->
-                val selected = p.id == planId
-                Surface(
-                    onClick = { planId = p.id },
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (selected) GymColors.LimeContainer else GymColors.SurfaceHigh,
-                    border = BorderStroke(1.dp, if (selected) GymColors.Lime else GymColors.OutlineVariant),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                ) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p.name, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                p.description.ifBlank { "${p.days} dana" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Text(Fmt.km(p.price), style = MaterialTheme.typography.titleMedium)
-                    }
+            if (me?.canTakePayments == true) {
+                SectionLabel("Produži članarinu")
+                PlanPicker(plans, planId, { planId = it }, method, { method = it })
+                if (plan != null) {
+                    val start = maxOf(now, member.activeUntil ?: 0L)
+                    InfoRow("Novi datum isteka", Fmt.date(start + plan.days * 24L * 60 * 60 * 1000), valueColor = GymColors.Lime)
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("cash" to "Gotovina", "card" to "Kartica").forEach { (key, label) ->
-                    FilterChip(
-                        selected = method == key,
-                        onClick = { method = key },
-                        label = { Text(label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = GymColors.Lime,
-                            selectedLabelColor = GymColors.OnLime,
-                        ),
-                    )
+                extend.error?.let {
+                    Spacer(Modifier.height(8.dp))
+                    MessageBanner(it, Tone.Error)
                 }
+                extend.newEnd?.let {
+                    Spacer(Modifier.height(8.dp))
+                    MessageBanner("Uplata evidentirana. Članarina vrijedi do ${Fmt.date(it)}", Tone.Ok)
+                }
+                Spacer(Modifier.height(12.dp))
+                GymButton(
+                    text = if (plan != null) "Potvrdi uplatu · ${Fmt.km(plan.price)}" else "Odaberi paket",
+                    onClick = { plan?.let { vm.extendMembership(member.uid, it.id, method) } },
+                    enabled = plan != null && extend.newEnd == null,
+                    loading = extend.loading,
+                )
             }
-            if (plan != null) {
-                val start = maxOf(now, member.activeUntil ?: 0L)
-                InfoRow("Novi datum isteka", Fmt.date(start + plan.days * 24L * 60 * 60 * 1000), valueColor = GymColors.Lime)
-            }
-            extend.error?.let {
-                Spacer(Modifier.height(8.dp))
-                MessageBanner(it, Tone.Error)
-            }
-            extend.newEnd?.let {
-                Spacer(Modifier.height(8.dp))
-                MessageBanner("Uplata evidentirana. Članarina vrijedi do ${Fmt.date(it)}.", Tone.Ok)
-            }
-            Spacer(Modifier.height(12.dp))
-            GymButton(
-                text = if (plan != null) "Potvrdi uplatu · ${Fmt.km(plan.price)}" else "Odaberi paket",
-                onClick = { plan?.let { vm.extendMembership(member.uid, it.id, method) } },
-                enabled = plan != null && extend.newEnd == null,
-                loading = extend.loading,
-            )
 
             extra()
 
@@ -176,6 +144,56 @@ fun MemberSheet(
                     InfoRow("${Fmt.date(m.createdAt ?: m.from)} · ${m.planName}", Fmt.km(m.price))
                 }
             }
+        }
+    }
+}
+
+/** Izbor članarine i načina plaćanja, isti za prvu uplatu i za produženje. */
+@Composable
+internal fun PlanPicker(
+    plans: List<Plan>,
+    planId: String?,
+    onPlan: (String) -> Unit,
+    method: String,
+    onMethod: (String) -> Unit,
+) {
+    if (plans.isEmpty()) {
+        MessageBanner("Nema vrsta članarina. Administrator ih dodaje u kartici Članarine.", Tone.Warning)
+    }
+    plans.forEach { p ->
+        val selected = p.id == planId
+        Surface(
+            onClick = { onPlan(p.id) },
+            shape = RoundedCornerShape(18.dp),
+            color = if (selected) GymColors.LimeContainer else GymColors.SurfaceHigh,
+            border = BorderStroke(1.dp, if (selected) GymColors.Lime else GymColors.OutlineVariant),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        ) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(p.name, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        p.description.ifBlank { "${p.days} dana" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(Fmt.km(p.price), style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("cash" to "Gotovina", "card" to "Kartica").forEach { (key, label) ->
+            FilterChip(
+                selected = method == key,
+                onClick = { onMethod(key) },
+                label = { Text(label) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = GymColors.Lime,
+                    selectedLabelColor = GymColors.OnLime,
+                ),
+            )
         }
     }
 }

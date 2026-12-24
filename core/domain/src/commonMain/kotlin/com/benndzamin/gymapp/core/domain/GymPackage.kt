@@ -68,6 +68,17 @@ data class GymSettings(
     /** Vrsta koda za ulaz je izbor teretane, pa ne čini paket prilagođenim. */
     fun isCustomizedFrom(preset: GymSettings): Boolean = copy(entryCode = preset.entryCode) != preset
 
+    /**
+     * Kad se paket izmijeni iz [old] u [new], teretana dobije izmjenu, ali zadrži sve što joj je
+     * glavni admin posebno podesio.
+     */
+    fun rebased(old: GymSettings, new: GymSettings): GymSettings = copy(
+        options = GymOption.entries.filter { if (has(it) == old.has(it)) new.has(it) else has(it) }.toSet(),
+        ads = if (ads == old.ads) new.ads else ads,
+        maxWorkers = if (maxWorkers == old.maxWorkers) new.maxWorkers else maxWorkers,
+        maxMembers = if (maxMembers == old.maxMembers) new.maxMembers else maxMembers,
+    )
+
     fun canAddWorker(current: Int): Boolean = maxWorkers == null || current < maxWorkers
     fun canAddMember(current: Int): Boolean = maxMembers == null || current < maxMembers
 

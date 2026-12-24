@@ -54,6 +54,7 @@ dependencies {
     implementation(project(":feature:member"))
     implementation(project(":feature:staff"))
     implementation(project(":feature:admin"))
+    implementation(project(":feature:platform"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)

@@ -2,16 +2,15 @@ package com.benndzamin.gymapp.feature.auth
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.benndzamin.gymapp.core.data.model.Role
 import com.benndzamin.gymapp.core.data.repo.AuthRepository
 import com.benndzamin.gymapp.core.data.util.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 data class FormState(
     val loading: Boolean = false,
@@ -19,10 +18,10 @@ data class FormState(
     val info: String? = null,
 )
 
-/** Šta se desilo nakon prijave: ide se na verifikaciju e-maila ili na početni ekran uloge. */
+/** Šta se desilo nakon prijave: ide se na verifikaciju e-maila ili na početni ekran. */
 sealed interface AuthResult {
     data object NeedsVerification : AuthResult
-    data class SignedIn(val role: Role) : AuthResult
+    data object SignedIn : AuthResult
 }
 
 internal fun validEmail(email: String) = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(email.trim())
@@ -42,7 +41,12 @@ class LoginViewModel @Inject constructor(private val auth: AuthRepository) : Vie
             _state.value = FormState(loading = true)
             runCatching {
                 auth.signIn(email, password)
-                if (!auth.reloadVerified()) AuthResult.NeedsVerification else AuthResult.SignedIn(auth.resolveRole())
+                if (!auth.reloadVerified()) {
+                    AuthResult.NeedsVerification
+                } else {
+                    auth.ensureProfile()
+                    AuthResult.SignedIn
+                }
             }.onSuccess {
                 _state.value = FormState()
                 onResult(it)
@@ -56,12 +60,12 @@ class RegisterViewModel @Inject constructor(private val auth: AuthRepository) : 
     private val _state = MutableStateFlow(FormState())
     val state: StateFlow<FormState> = _state.asStateFlow()
 
-    fun register(name: String, email: String, phone: String, password: String, accepted: Boolean, onDone: () -> Unit) {
+    fun register(name: String, email: String, phone: String, password: String, accepted: Boolean, ownsGym: Boolean, onDone: () -> Unit) {
         val error = when {
             name.trim().length < 3 -> "Upiši ime i prezime."
             !validEmail(email) -> "E-mail nije ispravan."
             !validPassword(password) -> "Lozinka: najmanje 8 znakova i barem jedan broj."
-            !accepted -> "Potrebno je prihvatiti pravila teretane."
+            !accepted -> "Potrebno je prihvatiti pravila."
             else -> null
         }
         if (error != null) {
@@ -70,7 +74,7 @@ class RegisterViewModel @Inject constructor(private val auth: AuthRepository) : 
         }
         viewModelScope.launch {
             _state.value = FormState(loading = true)
-            runCatching { auth.register(name, email, phone, password) }
+            runCatching { auth.register(name, email, phone, password, ownsGym) }
                 .onSuccess {
                     _state.value = FormState()
                     onDone()
@@ -87,14 +91,14 @@ class VerifyEmailViewModel @Inject constructor(private val auth: AuthRepository)
 
     val email: String get() = auth.currentUser?.email.orEmpty()
 
-    fun check(onVerified: (Role) -> Unit) {
+    fun check(onVerified: () -> Unit) {
         viewModelScope.launch {
             _state.value = FormState(loading = true)
-            runCatching { if (auth.reloadVerified()) auth.resolveRole() else null }
-                .onSuccess { role ->
-                    if (role != null) {
+            runCatching { auth.reloadVerified().also { if (it) auth.ensureProfile() } }
+                .onSuccess { verified ->
+                    if (verified) {
                         _state.value = FormState()
-                        onVerified(role)
+                        onVerified()
                     } else {
                         _state.value = FormState(error = "E-mail još nije potvrđen. Otvori link iz e-maila pa pokušaj ponovo.")
                     }
@@ -149,7 +153,7 @@ class ChangePasswordViewModel @Inject constructor(private val auth: AuthReposito
 
     fun change(current: String, new: String, repeat: String, onDone: () -> Unit) {
         val error = when {
-            current.isEmpty() -> "Upiši trenutnu (privremenu) lozinku."
+            current.isEmpty() -> "Upiši trenutnu lozinku."
             !validPassword(new) -> "Nova lozinka: najmanje 8 znakova i barem jedan broj."
             new != repeat -> "Lozinke se ne poklapaju."
             else -> null

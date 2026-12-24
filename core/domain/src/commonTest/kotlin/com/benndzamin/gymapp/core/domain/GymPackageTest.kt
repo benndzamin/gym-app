@@ -43,6 +43,19 @@ class GymPackageTest {
     }
 
     @Test
+    fun packageChangeKeepsWhatWasSetForOneGym() {
+        val old = GymPackage.BASIC.defaults
+        val new = old.with(GymOption.STATISTICS, true).with(GymOption.BRANDING, false).copy(maxWorkers = 2)
+        assertEquals(new, old.rebased(old, new))
+        val custom = old.with(GymOption.ENTRY_HISTORY, true).copy(ads = true, maxWorkers = 3, entryCode = EntryCodeType.BARCODE)
+        val result = custom.rebased(old, new)
+        assertEquals(setOf(GymOption.STATISTICS, GymOption.ENTRY_HISTORY), result.options)
+        assertTrue(result.ads)
+        assertEquals(3, result.maxWorkers)
+        assertEquals(EntryCodeType.BARCODE, result.entryCode)
+    }
+
+    @Test
     fun savedSettingsReadBackTheSame() {
         for (p in GymPackage.entries) {
             val s = p.defaults.copy(entryCode = EntryCodeType.BARCODE)

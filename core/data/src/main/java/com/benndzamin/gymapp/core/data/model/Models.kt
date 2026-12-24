@@ -1,27 +1,34 @@
 package com.benndzamin.gymapp.core.data.model
 
-enum class Role(val claim: String, val label: String) {
-    ADMIN("admin", "Administrator"),
-    STAFF("staff", "Radnik"),
-    MEMBER("member", "Član"),
-    ;
+import com.benndzamin.gymapp.core.domain.AccountState
+import com.benndzamin.gymapp.core.domain.GymPackage
+import com.benndzamin.gymapp.core.domain.GymSettings
+import com.benndzamin.gymapp.core.domain.GymStatus
+import com.benndzamin.gymapp.core.domain.HomeScreen
+import com.benndzamin.gymapp.core.domain.RequestStatus
+import com.benndzamin.gymapp.core.domain.StaffRole
 
-    companion object {
-        fun fromClaim(value: Any?): Role? = entries.firstOrNull { it.claim == value }
-    }
-}
-
-data class UserProfile(
+/** Osoba s računom (`users/{uid}`). Postoji i bez teretane. */
+data class Person(
     val uid: String,
     val name: String,
     val email: String,
     val phone: String,
-    val role: Role,
+    val homeGymId: String?,
+    val staffGymId: String?,
+    val createdAt: Long?,
+)
+
+/** Član jedne teretane (`gyms/{gymId}/members/{uid}`). */
+data class Member(
+    val uid: String,
+    val name: String,
+    val email: String,
+    val phone: String,
     val memberNo: Long?,
     val activeUntil: Long?,
     val planName: String?,
-    val mustChangePassword: Boolean,
-    val createdAt: Long?,
+    val joinedAt: Long?,
 ) {
     fun isActive(now: Long = System.currentTimeMillis()): Boolean = activeUntil != null && activeUntil > now
     fun daysLeft(now: Long = System.currentTimeMillis()): Int =
@@ -30,6 +37,68 @@ data class UserProfile(
     companion object {
         const val DAY_MS = 24L * 60 * 60 * 1000
     }
+}
+
+/** Vlasnik ili radnik jedne teretane (`gyms/{gymId}/staff/{uid}`). */
+data class StaffMember(
+    val uid: String,
+    val name: String,
+    val email: String,
+    val role: StaffRole,
+    private val paymentsAllowed: Boolean,
+    private val manualEntryAllowed: Boolean,
+) {
+    val canTakePayments: Boolean get() = role == StaffRole.OWNER || paymentsAllowed
+    val canEnterManually: Boolean get() = role == StaffRole.OWNER || manualEntryAllowed
+}
+
+/** Teretana s paketom i opcijama. Paket, opcije, reklame i status mijenja samo glavni admin. */
+data class Gym(
+    val id: String,
+    val info: GymInfo,
+    val status: GymStatus,
+    val pkg: GymPackage,
+    val settings: GymSettings,
+    val requestedPackage: GymPackage?,
+    val ownerUid: String,
+    val ownerName: String,
+    val ownerEmail: String,
+    val createdAt: Long?,
+)
+
+/** Prijava teretane koju glavni admin odobrava. ID je uid vlasnika, pa je najviše jedna po računu. */
+data class GymRequest(
+    val uid: String,
+    val gymName: String,
+    val city: String,
+    val address: String,
+    val phone: String,
+    val companyId: String,
+    val ownerName: String,
+    val ownerEmail: String,
+    val status: RequestStatus,
+    val reason: String?,
+    val createdAt: Long?,
+)
+
+/** Paket s cijenom, onako kako ga je glavni admin podesio. */
+data class PackagePreset(val pkg: GymPackage, val price: Double?, val settings: GymSettings)
+
+/** Broj ljudi u teretani, za ograničenja paketa. */
+data class GymCounters(val workers: Int, val members: Int)
+
+data class BlockedAccount(val uid: String, val name: String, val email: String, val deleted: Boolean)
+
+data class AuditEntry(val id: String, val text: String, val at: Long?)
+
+/** Sve o prijavljenoj osobi. Mijenja se uživo, pa se teretana pojavi čim osoblje upiše uplatu. */
+data class Account(
+    val person: Person,
+    val state: AccountState,
+    val gym: Gym?,
+    val request: GymRequest?,
+) {
+    val screen: HomeScreen get() = state.homeScreen()
 }
 
 data class OpeningHours(
@@ -108,6 +177,8 @@ data class CheckInResult(
     val status: CheckInStatus,
     val reason: String?,
     val member: CheckInMember?,
+    /** Osoba koja ima račun, ali još nije član ove teretane. */
+    val newPersonUid: String? = null,
     val previousAt: Long?,
     val at: Long,
 )

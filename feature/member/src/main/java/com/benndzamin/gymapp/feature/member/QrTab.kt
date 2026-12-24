@@ -47,12 +47,13 @@ import com.benndzamin.gymapp.core.designsystem.component.QrCode
 import com.benndzamin.gymapp.core.designsystem.component.StatusPill
 import com.benndzamin.gymapp.core.designsystem.component.Tone
 import com.benndzamin.gymapp.core.designsystem.theme.GymColors
+import com.benndzamin.gymapp.core.domain.EntryCode
 import kotlinx.coroutines.delay
 
 @Composable
 internal fun QrTab(vm: MemberViewModel, modifier: Modifier, onOpenGym: () -> Unit) {
     val profile by vm.profile.collectAsStateWithLifecycle()
-    val gym by vm.gymInfo.collectAsStateWithLifecycle()
+    val gym by vm.gym.collectAsStateWithLifecycle()
     val qr by vm.qrState.collectAsStateWithLifecycle()
 
     SecureBrightScreen()
@@ -71,8 +72,8 @@ internal fun QrTab(vm: MemberViewModel, modifier: Modifier, onOpenGym: () -> Uni
             .verticalScroll(rememberScrollState())
             .padding(screenPadding),
     ) {
-        Text("Zdravo,", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(profile?.name.orEmpty(), style = MaterialTheme.typography.headlineMedium)
+        Text(gym?.info?.name.orEmpty(), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Zdravo, ${profile?.name.orEmpty().substringBefore(' ')}", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             val p = profile
@@ -83,8 +84,8 @@ internal fun QrTab(vm: MemberViewModel, modifier: Modifier, onOpenGym: () -> Uni
                 else -> StatusPill("Čeka uplatu na recepciji", Tone.Warning)
             }
         }
-        gym?.let { info ->
-            val status = info.openStatus()
+        gym?.let { g ->
+            val status = g.info.openStatus()
             Spacer(Modifier.height(8.dp))
             GymTextButton(status.text + " · radno vrijeme i adresa", onOpenGym)
         }
@@ -102,7 +103,7 @@ internal fun QrTab(vm: MemberViewModel, modifier: Modifier, onOpenGym: () -> Uni
                         GymOutlinedButton("Pokušaj ponovo", onClick = { vm.loadSecret(forceNew = false) }, icon = GymIcons.Refresh)
                     }
                     is QrState.Ready -> {
-                        val payload = remember(s, Totp.stepFor(now)) { Totp.payload(s.uid, s.secret, now) }
+                        val payload = remember(s, Totp.stepFor(now)) { EntryCode.qr(s.uid, Totp.code(s.secret, Totp.stepFor(now))) }
                         Surface(
                             color = Color.White,
                             shape = RoundedCornerShape(20.dp),
