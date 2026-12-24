@@ -71,11 +71,11 @@ class PlatformRepository @Inject constructor(
         batch.commit().await()
     }
 
-    /** Glavni admin sam dodaje teretanu. Vlasnik dobije link da postavi lozinku. */
-    suspend fun addGym(name: String, ownerName: String, ownerEmail: String, phone: String, pkg: GymPackage) {
+    /** Glavni admin sam dodaje teretanu. Vlasnik dobije link da postavi lozinku. Vraća ID teretane. */
+    suspend fun addGym(name: String, ownerName: String, ownerEmail: String, phone: String, pkg: GymPackage): String {
         val uid = accounts.findOrCreate(ownerName, ownerEmail, phone)
         val person = db.collection("users").document(uid).get().await().toPerson()
-        createGym(person, GymInfo(name = name.trim(), phone = phone.trim()), pkg, "Dodana teretana ${name.trim()}")
+        return createGym(person, GymInfo(name = name.trim(), phone = phone.trim()), pkg, "Dodana teretana ${name.trim()}")
     }
 
     private suspend fun createGym(
@@ -84,7 +84,7 @@ class PlatformRepository @Inject constructor(
         pkg: GymPackage,
         log: String,
         extra: WriteBatch.() -> Unit = {},
-    ) {
+    ): String {
         if (owner.staffGymId != null) error("${owner.name} već ima ili radi u jednoj teretani.")
         val gymRef = gymsRef.document()
         val batch = db.batch()
@@ -107,20 +107,78 @@ class PlatformRepository @Inject constructor(
         )
         batch.set(
             gymRef.collection("staff").document(owner.uid),
-            mapOf(
-                "role" to StaffRole.OWNER.key,
-                "name" to owner.name,
-                "email" to owner.email,
-                "canTakePayments" to true,
-                "canEnterManually" to true,
-                "addedAt" to FieldValue.serverTimestamp(),
-            ),
+            ownerData(owner),
         )
         batch.update(db.collection("users").document(owner.uid), "staffGymId", gymRef.id)
         batch.extra()
         batch.log(log)
         batch.commit().await()
+        return gymRef.id
     }
+
+    /** Postavlja vlasnika. Dosadašnji vlasnik gubi pristup, a radnik ove teretane može postati vlasnik. */
+    suspend fun setOwner(gym: Gym, name: String, email: String) {
+        val uid = accounts.findOrCreate(name, email, "")
+        replaceOwner(gym, uid, "${gym.info.name}: novi vlasnik")
+    }
+
+    /** Teretana ostaje bez vlasnika i dalje radi dok glavni admin ne postavi novog. */
+    suspend fun removeOwner(gym: Gym) = replaceOwner(gym, null, "${gym.info.name}: uklonjen vlasnik ${gym.ownerName}")
+
+    private suspend fun replaceOwner(gym: Gym, newUid: String?, log: String) {
+        val gymRef = gymsRef.document(gym.id)
+        val staffRef = gymRef.collection("staff")
+        val countersRef = gymRef.collection("state").document("counters")
+        val users = db.collection("users")
+        db.runTransaction { tx ->
+            // Prvo sva čitanja, jer Firestore to traži.
+            val oldUid = tx.get(gymRef).str("ownerUid").ifBlank { null }
+            val oldUser = oldUid?.let { tx.get(users.document(it)) }
+            val newUser = newUid?.let { tx.get(users.document(it)) }
+            val newStaff = newUid?.let { tx.get(staffRef.document(it)) }
+            val workers = tx.get(countersRef).num("workers").toInt()
+            if (newUser != null) {
+                if (!newUser.exists()) error("Račun ne postoji.")
+                if (newUid == oldUid) error("${newUser.str("name")} je već vlasnik.")
+                val worksIn = newUser.getString("staffGymId")
+                if (worksIn != null && worksIn != gym.id) error("${newUser.str("name")} već ima ili radi u drugoj teretani.")
+            }
+
+            if (oldUid != null) {
+                tx.delete(staffRef.document(oldUid))
+                if (oldUser?.getString("staffGymId") == gym.id) tx.update(oldUser.reference, "staffGymId", null)
+                // Bez stare prijave može kasnije prijaviti drugu teretanu.
+                tx.delete(db.collection("gymRequests").document(oldUid))
+            }
+            if (newUser != null) {
+                tx.set(staffRef.document(newUser.id), ownerData(newUser.toPerson()))
+                tx.update(newUser.reference, "staffGymId", gym.id)
+                if (newStaff?.exists() == true) tx.update(countersRef, mapOf("workers" to workers - 1, "last" to newUser.id))
+            }
+            tx.update(
+                gymRef,
+                mapOf(
+                    "ownerUid" to newUid.orEmpty(),
+                    "ownerName" to newUser?.str("name").orEmpty(),
+                    "ownerEmail" to newUser?.str("email").orEmpty(),
+                ),
+            )
+            tx.set(db.collection("auditLog").document(), logData(log))
+            null
+        }.await()
+    }
+
+    private fun ownerData(owner: Person) = mapOf(
+        "role" to StaffRole.OWNER.key,
+        "name" to owner.name,
+        "email" to owner.email,
+        "canTakePayments" to true,
+        "canEnterManually" to true,
+        "addedAt" to FieldValue.serverTimestamp(),
+    )
+
+    /** Uid osobe za dodavanje u teretanu. Ako nema račun, napravi ga i pošalje link za lozinku. */
+    suspend fun findOrCreatePerson(name: String, email: String, phone: String): String = accounts.findOrCreate(name, email, phone)
 
     /** Blokirana teretana ostaje sačuvana, ali u njoj niko ništa ne može raditi dok se ne odblokira. */
     suspend fun setStatus(gym: Gym, status: GymStatus) {
@@ -163,7 +221,7 @@ class PlatformRepository @Inject constructor(
         val batch = db.batch()
         batch.delete(gymRef.collection("state").document("counters"))
         batch.delete(gymRef)
-        batch.delete(db.collection("gymRequests").document(gym.ownerUid))
+        if (gym.ownerUid.isNotBlank()) batch.delete(db.collection("gymRequests").document(gym.ownerUid))
         batch.log("Obrisana teretana ${gym.info.name}")
         batch.commit().await()
     }
@@ -236,7 +294,7 @@ class PlatformRepository @Inject constructor(
         val staffGymId = person.staffGymId
         val staffRef = staffGymId?.let { gymsRef.document(it).collection("staff").document(person.uid) }
         if (staffRef != null && staffRef.get().await().getString("role") == StaffRole.OWNER.key) {
-            error("${person.name} je vlasnik teretane. Prvo obriši teretanu.")
+            error("${person.name} je vlasnik teretane. Prvo postavi drugog vlasnika ili obriši teretanu.")
         }
         val memberRef = person.homeGymId?.let { gymsRef.document(it).collection("members").document(person.uid) }
 
@@ -304,6 +362,11 @@ class PlatformRepository @Inject constructor(
     fun auditLog(limit: Long = 50): Flow<List<AuditEntry>> =
         db.collection("auditLog").orderBy("at", Query.Direction.DESCENDING).limit(limit).snapshots()
             .map { snap -> snap.documents.map { AuditEntry(it.id, it.str("text"), it.millis("at")) } }
+
+    /** Zapis o radnji koju je glavni admin uradio u nekoj teretani. */
+    suspend fun record(text: String) {
+        db.collection("auditLog").document().set(logData(text)).await()
+    }
 
     private fun WriteBatch.log(text: String) {
         set(db.collection("auditLog").document(), logData(text))

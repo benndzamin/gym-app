@@ -150,7 +150,7 @@ fun MemberSheet(
 
 /** Izbor članarine i načina plaćanja, isti za prvu uplatu i za produženje. */
 @Composable
-internal fun PlanPicker(
+fun PlanPicker(
     plans: List<Plan>,
     planId: String?,
     onPlan: (String) -> Unit,

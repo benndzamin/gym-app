@@ -4,7 +4,7 @@ Jedna aplikacija koju koristi više teretana. Podaci svake teretane su odvojeni,
 
 | Uloga | Šta vidi i radi |
 |---|---|
-| **Glavni admin** | Sve teretane i vlasnike. Odobrava, dodaje, blokira i briše teretane i klijente, uređuje pakete, a za svaku teretanu bira paket, pojedine opcije i reklame. |
+| **Glavni admin** | Sve teretane i vlasnike. Odobrava, dodaje, blokira i briše teretane i klijente, uređuje pakete, a za svaku teretanu bira paket, pojedine opcije i reklame. Kad otvori teretanu, vidi i mijenja njenog vlasnika, radnike i članove. |
 | **Vlasnik teretane** | Prijavi teretanu u aplikaciji i čeka odobrenje. Zatim vodi članove, članarine, račune radnika i podatke o teretani, i može raditi na recepciji. |
 | **Radnik** | Skener na ulazu, dodavanje člana uz uplatu, produženje članarine, ručni ulaz i današnji ulazi. |
 | **Član** | Kod za ulaz, članarinu, historiju ulazaka, podatke o teretani i profil. |

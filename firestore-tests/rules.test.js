@@ -314,6 +314,15 @@ test('glavni admin vidi i uređuje sve, a drugi ne mogu', async () => {
   await assertFails(setDoc(doc(db('ownerA'), 'blocked/maja'), {}));
 });
 
+test('glavni admin u teretani dodaje člana uz uplatu, članarinu i radnika', async () => {
+  await assertSucceeds(firstPayment('boss', 'novi'));
+  await assertSucceeds(setDoc(doc(db('boss'), 'gyms/B/plans/x'), { name: 'Godišnja', price: 400, days: 365, active: true }));
+  await assertFails(setDoc(doc(db('ownerA'), 'gyms/B/plans/x'), { name: 'Godišnja', price: 1, days: 365, active: true }));
+  await assertSucceeds(hire('boss', 'ena', 'B', 1));
+});
+
+test('ni glavni admin ne dodaje člana bez uplate', () => assertFails(firstPayment('boss', 'novi', { skip: ['payment'] })));
+
 test('vlasnik ukloni člana, pa član opet nema teretanu', async () => {
   const run = (as) => {
     const d = db(as);

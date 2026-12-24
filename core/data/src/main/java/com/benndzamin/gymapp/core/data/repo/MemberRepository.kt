@@ -69,8 +69,8 @@ class MemberRepository @Inject constructor(
         membersRef.document(uid).snapshots().filter { it.exists() }.map { it.toMember() }
 
     /** Za teretanu od nekoliko stotina članova dovoljno je učitati sve i filtrirati lokalno. */
-    fun members(): Flow<List<Member>> =
-        membersRef.orderBy("nameLower").snapshots().map { snap -> snap.documents.map { it.toMember() } }
+    fun members(gymId: String = session.gymId): Flow<List<Member>> =
+        db.collection("gyms").document(gymId).collection("members").orderBy("nameLower").snapshots().map { snap -> snap.documents.map { it.toMember() } }
 
     fun memberships(uid: String): Flow<List<Membership>> =
         paymentsRef
@@ -101,26 +101,34 @@ class MemberRepository @Inject constructor(
         return doc.toPerson()
     }
 
-    suspend fun isMember(uid: String): Boolean = membersRef.document(uid).get().await().exists()
+    suspend fun isMember(uid: String, gymId: String = session.gymId): Boolean =
+        db.collection("gyms").document(gymId).collection("members").document(uid).get().await().exists()
 
     /**
      * Upisuje uplatu. Prva uplata osobu učini članom, i tada joj se ova teretana sama pojavi u
      * aplikaciji. Sve je jedan korak: ili se upiše sve, ili ništa. Vraća novi datum isteka.
      */
-    suspend fun recordPayment(memberUid: String, planId: String, method: String): Long {
+    suspend fun recordPayment(
+        memberUid: String,
+        planId: String,
+        method: String,
+        gymId: String = session.gymId,
+    ): Long {
         val staffUid = uid
+        val gymRef = db.collection("gyms").document(gymId)
         val userRef = db.collection("users").document(memberUid)
-        val memberRef = membersRef.document(memberUid)
+        val memberRef = gymRef.collection("members").document(memberUid)
         val planRef = gymRef.collection("plans").document(planId)
         val countersRef = gymRef.collection("state").document("counters")
         val staffRef = gymRef.collection("staff").document(staffUid)
-        val paymentRef = paymentsRef.document()
+        val paymentRef = gymRef.collection("payments").document()
 
         return db.runTransaction { tx ->
             val user = tx.get(userRef)
             val member = tx.get(memberRef)
             val plan = tx.get(planRef)
-            val staffName = tx.get(staffRef).str("name")
+            // Glavni admin nije među osobljem teretane.
+            val staffName = tx.get(staffRef).str("name").ifBlank { "Glavni admin" }
             val counters = if (member.exists()) null else tx.get(countersRef)
             val settings = if (member.exists()) null else tx.get(gymRef).toGym().settings
             if (!user.exists()) error("Račun ovog člana više ne postoji.")
@@ -141,7 +149,7 @@ class MemberRepository @Inject constructor(
             } else {
                 val count = counters.num("members").toInt()
                 if (settings?.canAddMember(count) == false) {
-                    error("Paket dozvoljava najviše ${settings.maxMembers} članova. Zatraži veći paket.")
+                    error("Paket dozvoljava najviše ${settings.maxMembers} članova. Uzmi veći paket.")
                 }
                 val memberNo = counters.getLong("nextMemberNo") ?: 1L
                 tx.set(
@@ -179,14 +187,15 @@ class MemberRepository @Inject constructor(
         }.await()
     }
 
-    /** Uklanja člana iz teretane. Uplate i ulazi ostaju u evidenciji. Smije samo vlasnik. */
-    suspend fun removeMember(memberUid: String) {
+    /** Uklanja člana iz teretane. Uplate i ulazi ostaju u evidenciji. Smije samo vlasnik ili glavni admin. */
+    suspend fun removeMember(memberUid: String, gymId: String = session.gymId) {
+        val gymRef = db.collection("gyms").document(gymId)
         val userRef = db.collection("users").document(memberUid)
         val countersRef = gymRef.collection("state").document("counters")
         db.runTransaction { tx ->
             val user = tx.get(userRef)
             val count = tx.get(countersRef).num("members").toInt()
-            tx.delete(membersRef.document(memberUid))
+            tx.delete(gymRef.collection("members").document(memberUid))
             tx.update(countersRef, mapOf("members" to count - 1, "last" to memberUid))
             if (user.getString("homeGymId") == gymRef.id) tx.update(userRef, "homeGymId", null)
             null

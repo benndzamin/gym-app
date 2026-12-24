@@ -50,6 +50,7 @@ internal fun PeopleTab(vm: PlatformViewModel, modifier: Modifier) {
     var adding by rememberSaveable { mutableStateOf(false) }
     var openUid by rememberSaveable { mutableStateOf<String?>(null) }
     val gymNames = gyms.orEmpty().associate { it.id to it.info.name }
+    val owners = gyms.orEmpty().map { it.ownerUid }.toSet()
     val blockedIds = blocked.orEmpty().associateBy { it.uid }
     val list = people
 
@@ -79,7 +80,9 @@ internal fun PeopleTab(vm: PlatformViewModel, modifier: Modifier) {
                         }
                         when {
                             p.uid in blockedIds -> StatusPill("Blokiran", Tone.Error)
-                            p.staffGymId != null -> StatusPill("Osoblje", Tone.Neutral)
+                            p.uid in owners -> StatusPill("Vlasnik", Tone.Ok)
+                            p.staffGymId != null -> StatusPill("Radnik", Tone.Neutral)
+                            p.homeGymId != null -> StatusPill("Član", Tone.Neutral)
                         }
                     }
                 }
@@ -92,7 +95,7 @@ internal fun PeopleTab(vm: PlatformViewModel, modifier: Modifier) {
 
     if (adding) AddPersonSheet(vm, onClose = { adding = false })
     list?.firstOrNull { it.uid == openUid }?.let { person ->
-        PersonSheet(vm, person, gymNames, blockedIds[person.uid], onClose = { openUid = null })
+        PersonSheet(vm, person, gymNames, person.uid in owners, blockedIds[person.uid], onClose = { openUid = null })
     }
 }
 
@@ -140,6 +143,7 @@ private fun PersonSheet(
     vm: PlatformViewModel,
     person: Person,
     gymNames: Map<String, String>,
+    isOwner: Boolean,
     blocked: BlockedAccount?,
     onClose: () -> Unit,
 ) {
@@ -149,10 +153,10 @@ private fun PersonSheet(
         InfoRow("E-mail", person.email)
         InfoRow("Telefon", person.phone.ifBlank { "Nije upisan" })
         InfoRow("Član", gymNames[person.homeGymId] ?: "Nema teretanu")
-        person.staffGymId?.let { InfoRow("Radi u", gymNames[it] ?: "Nepoznato") }
+        person.staffGymId?.let { InfoRow(if (isOwner) "Vlasnik teretane" else "Radi u", gymNames[it] ?: "Nepoznato") }
         person.createdAt?.let { InfoRow("Račun napravljen", Fmt.date(it)) }
         Spacer(Modifier.height(12.dp))
-        GymOutlinedButton("Pošalji link za novu lozinku", onClick = { vm.sendResetLink(person) }, enabled = !busy, icon = GymIcons.Mail)
+        GymOutlinedButton("Pošalji link za novu lozinku", onClick = { vm.sendResetLink(person.email) }, enabled = !busy, icon = GymIcons.Mail)
         Spacer(Modifier.height(8.dp))
         if (blocked == null) {
             GymOutlinedButton("Blokiraj klijenta", onClick = { vm.block(person) }, enabled = !busy, icon = GymIcons.Lock)

@@ -38,9 +38,10 @@ service cloud.firestore {
       return verified() && exists(staffPath(g, me())) && gymActive(g);
     }
     function ownsGym(g) { return worksAt(g) && get(staffPath(g, me())).data.role == 'owner'; }
+    // Glavni admin smije dodati člana i upisati uplatu u svakoj teretani.
     function canTakePayments(g) {
-      return worksAt(g) && (get(staffPath(g, me())).data.role == 'owner'
-        || get(staffPath(g, me())).data.canTakePayments == true);
+      return (worksAt(g) && (get(staffPath(g, me())).data.role == 'owner'
+        || get(staffPath(g, me())).data.canTakePayments == true)) || isPlatform();
     }
     function canEnterManually(g) {
       return worksAt(g) && (get(staffPath(g, me())).data.role == 'owner'
@@ -309,7 +310,7 @@ service cloud.firestore {
 
       match /plans/{planId} {
         allow read: if isMember() || worksAt(gymId) || isPlatform();
-        allow create, update: if ownsGym(gymId)
+        allow create, update: if (ownsGym(gymId) || isPlatform())
           && request.resource.data.name is string
           && request.resource.data.price is number
           && request.resource.data.price >= 0

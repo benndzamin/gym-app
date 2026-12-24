@@ -18,6 +18,7 @@ import com.benndzamin.gymapp.core.data.repo.MemberRepository
 import com.benndzamin.gymapp.core.data.repo.PlatformRepository
 import com.benndzamin.gymapp.core.data.repo.SessionStore
 import com.benndzamin.gymapp.core.data.repo.StaffRepository
+import com.benndzamin.gymapp.core.data.util.toGym
 import com.benndzamin.gymapp.core.domain.EntryCode
 import com.benndzamin.gymapp.core.domain.GymOption
 import com.benndzamin.gymapp.core.domain.GymPackage
@@ -29,6 +30,7 @@ import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -225,6 +227,51 @@ class MultiGymFlowTest {
         boss.platform.savePackage(free)
         assertTrue(boss.platform.auditLog().first().isNotEmpty())
         boss.platform.deleteGym(gym)
+    }
+
+    @Test
+    fun platformAdminManagesPeopleInsideGym() = onPhone {
+        val boss = Phone(DEFAULT).apply { register("Glavni Admin") }
+        makePlatformAdmin(boss.uid)
+        boss.waitFor(HomeScreen.PLATFORM_ADMIN)
+        firebaseApp("account-creator")
+        val owner = Phone("stari").apply { register("Stari Vlasnik") }
+        val member = Phone("gost").apply { register("Gost Prvi") }
+        val id = boss.platform.addGym("Most $run", "Stari Vlasnik", owner.email, "", GymPackage.BASIC)
+        suspend fun gym() = boss.db.collection("gyms").document(id).get(Source.SERVER).await().toGym()
+        owner.waitFor(HomeScreen.OWNER)
+
+        // Glavni admin nije u osoblju, ali smije dodati članarinu, člana i radnika.
+        boss.gym.savePlan(Plan("", "Mjesečna", 50.0, 30), id)
+        val plan = boss.gym.plans(gymId = id).first { it.isNotEmpty() }.single()
+        boss.members.recordPayment(member.uid, plan.id, "cash", id)
+        assertEquals(id, member.waitFor(HomeScreen.MEMBER).gym!!.id)
+        assertEquals("Glavni admin", member.members.myMemberships().first { it.isNotEmpty() }.single().createdByName)
+        boss.staff.addWorker("Radnik Novi", "novi-$run@primjer.ba", true, true, id)
+        val worker = boss.staff.staff(id).first { it.size == 2 }.single { it.role == StaffRole.WORKER }
+        assertFailsWith("nema više mjesta") { boss.staff.addWorker("Radnik Dva", "dva2-$run@primjer.ba", true, true, id) }
+
+        // Radnik postaje vlasnik: stari vlasnik gubi pristup, a mjesto radnika se oslobodi.
+        boss.platform.setOwner(gym(), worker.name, worker.email)
+        owner.waitFor(HomeScreen.NO_GYM)
+        assertEquals(worker.uid, gym().ownerUid)
+        assertEquals(StaffRole.OWNER, boss.staff.staff(id).first { it.size == 1 }.single().role)
+        assertFailsWith("već vlasnik") { boss.platform.setOwner(gym(), worker.name, worker.email) }
+        boss.staff.addWorker("Stari Vlasnik", owner.email, false, false, id)
+        owner.waitFor(HomeScreen.WORKER)
+        boss.staff.removeWorker(owner.uid, id)
+        owner.waitFor(HomeScreen.NO_GYM)
+
+        // Bez vlasnika teretana i dalje radi, a obrisati se može i takva.
+        boss.platform.removeOwner(gym())
+        assertEquals("", gym().ownerUid)
+        assertEquals(HomeScreen.MEMBER, member.waitFor(HomeScreen.MEMBER).screen)
+        boss.platform.setOwner(gym(), "Stari Vlasnik", owner.email)
+        owner.waitFor(HomeScreen.OWNER)
+        boss.platform.removeOwner(gym())
+        boss.members.removeMember(member.uid, id)
+        member.waitFor(HomeScreen.NO_GYM)
+        boss.platform.deleteGym(gym())
     }
 
     // ---- pomoćno ----

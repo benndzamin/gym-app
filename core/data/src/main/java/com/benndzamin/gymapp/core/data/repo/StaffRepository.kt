@@ -17,7 +17,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.tasks.await
 
-/** Računi radnika. Pravi ih vlasnik, a koliko ih smije biti određuje paket (provjerava i baza). */
+/**
+ * Računi radnika. Pravi ih vlasnik, a koliko ih smije biti određuje paket (provjerava i baza).
+ * Glavni admin iste radnje radi u bilo kojoj teretani, pa navodi `gymId`.
+ */
 @Singleton
 class StaffRepository @Inject constructor(
     private val db: FirebaseFirestore,
@@ -25,19 +28,27 @@ class StaffRepository @Inject constructor(
     private val session: SessionStore,
     private val accounts: AccountCreator,
 ) {
-    private val gymRef get() = db.collection("gyms").document(session.gymId)
-    private val countersRef get() = gymRef.collection("state").document("counters")
+    private fun gym(id: String) = db.collection("gyms").document(id)
+    private fun counters(gymId: String) = gym(gymId).collection("state").document("counters")
 
     /** Vlasnik prvi, pa radnici po imenu. */
-    fun staff(): Flow<List<StaffMember>> = gymRef.collection("staff").snapshots().map { snap ->
+    fun staff(gymId: String = session.gymId): Flow<List<StaffMember>> = gym(gymId).collection("staff").snapshots().map { snap ->
         snap.documents.mapNotNull { it.toStaffMember() }.sortedWith(compareBy({ it.role }, { it.name.lowercase() }))
     }
 
     fun me(): Flow<StaffMember> =
-        gymRef.collection("staff").document(auth.currentUser?.uid ?: error("Nisi prijavljen.")).snapshots()
+        gym(session.gymId).collection("staff").document(auth.currentUser?.uid ?: error("Nisi prijavljen.")).snapshots()
             .mapNotNull { it.toStaffMember() }
 
-    suspend fun addWorker(name: String, email: String, canTakePayments: Boolean, canEnterManually: Boolean) {
+    suspend fun addWorker(
+        name: String,
+        email: String,
+        canTakePayments: Boolean,
+        canEnterManually: Boolean,
+        gymId: String = session.gymId,
+    ) {
+        val gymRef = gym(gymId)
+        val countersRef = counters(gymId)
         // Prvo ograničenje, da se ne napravi račun koji se ne može dodati.
         val max = gymRef.get().await().toGym().settings
         if (!max.canAddWorker(countersRef.get().await().num("workers").toInt())) error(LIMIT_REACHED)
@@ -52,7 +63,7 @@ class StaffRepository @Inject constructor(
             if (!user.exists()) error("Račun ne postoji.")
             when (user.getString("staffGymId")) {
                 null -> Unit
-                gymRef.id -> error("Ova osoba već radi kod tebe.")
+                gymRef.id -> error("Ova osoba već radi u ovoj teretani.")
                 else -> error("Ova osoba već radi u drugoj teretani.")
             }
             val workers = counters.num("workers").toInt()
@@ -74,14 +85,21 @@ class StaffRepository @Inject constructor(
         }.await()
     }
 
-    suspend fun setPermissions(uid: String, canTakePayments: Boolean, canEnterManually: Boolean) {
-        gymRef.collection("staff").document(uid)
+    suspend fun setPermissions(
+        uid: String,
+        canTakePayments: Boolean,
+        canEnterManually: Boolean,
+        gymId: String = session.gymId,
+    ) {
+        gym(gymId).collection("staff").document(uid)
             .update(mapOf("canTakePayments" to canTakePayments, "canEnterManually" to canEnterManually))
             .await()
     }
 
     /** Radnik gubi pristup odmah. Njegove upisane uplate i ulazi ostaju. */
-    suspend fun removeWorker(uid: String) {
+    suspend fun removeWorker(uid: String, gymId: String = session.gymId) {
+        val gymRef = gym(gymId)
+        val countersRef = counters(gymId)
         db.runTransaction { tx ->
             val workers = tx.get(countersRef).num("workers").toInt()
             tx.delete(gymRef.collection("staff").document(uid))
@@ -92,6 +110,6 @@ class StaffRepository @Inject constructor(
     }
 
     private companion object {
-        const val LIMIT_REACHED = "Paket nema više mjesta za radnike. Ukloni nekoga ili zatraži veći paket."
+        const val LIMIT_REACHED = "Paket nema više mjesta za radnike. Ukloni nekoga ili uzmi veći paket."
     }
 }

@@ -73,7 +73,11 @@ fun PlatformHome(onChangePassword: () -> Unit, onSignedOut: () -> Unit, vm: Plat
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = { GymNavBar(Tab.entries.map { it.item }, tab.ordinal) { tab = Tab.entries[it] } },
+        bottomBar = { GymNavBar(Tab.entries.map { it.item }, tab.ordinal) {
+            tab = Tab.entries[it]
+            // Dodir na Teretane uvijek vodi na listu svih teretana.
+            if (tab == Tab.GYMS) vm.closeGym()
+        } },
     ) { inner ->
         val modifier = Modifier.padding(inner)
         when (tab) {
@@ -121,6 +125,8 @@ private fun ProfileTab(vm: PlatformViewModel, modifier: Modifier, onChangePasswo
 @Composable
 internal fun PlatformSheet(vm: PlatformViewModel, title: String, onClose: () -> Unit, content: @Composable () -> Unit) {
     val notice by vm.notice.collectAsStateWithLifecycle()
+    // Poruka o prethodnoj radnji ne pripada novom prozoru.
+    LaunchedEffect(Unit) { vm.clearNotice() }
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),

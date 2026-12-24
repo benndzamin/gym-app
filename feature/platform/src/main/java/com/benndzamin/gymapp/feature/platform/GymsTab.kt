@@ -26,7 +26,6 @@ import com.benndzamin.gymapp.core.data.model.Gym
 import com.benndzamin.gymapp.core.data.model.GymRequest
 import com.benndzamin.gymapp.core.designsystem.Fmt
 import com.benndzamin.gymapp.core.designsystem.component.Avatar
-import com.benndzamin.gymapp.core.designsystem.component.ConfirmDialog
 import com.benndzamin.gymapp.core.designsystem.component.EmptyState
 import com.benndzamin.gymapp.core.designsystem.component.GymButton
 import com.benndzamin.gymapp.core.designsystem.component.GymCard
@@ -49,9 +48,10 @@ internal fun GymsTab(vm: PlatformViewModel, modifier: Modifier) {
     val gyms by vm.gyms.collectAsStateWithLifecycle()
     val requests by vm.requests.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
-    var openGym by rememberSaveable { mutableStateOf<String?>(null) }
+    val openGym by vm.openGymId.collectAsStateWithLifecycle()
     var openRequest by rememberSaveable { mutableStateOf<String?>(null) }
     val list = gyms ?: return LoadingBox(modifier)
+    list.firstOrNull { it.id == openGym }?.let { return GymScreen(vm, it, modifier) }
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = platformPadding) {
         item {
@@ -67,8 +67,8 @@ internal fun GymsTab(vm: PlatformViewModel, modifier: Modifier) {
         item { SectionLabel("Sve teretane") }
         if (list.isEmpty()) item { EmptyState(GymIcons.Gym, "Još nema teretana. Dodaj prvu ili sačekaj prijavu vlasnika.") }
         items(list, key = { it.id }) { g ->
-            GymCard(onClick = { openGym = g.id }, contentPadding = PaddingValues(14.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-                GymRow(g.info.name, listOf(g.info.city, g.ownerName).filter { it.isNotBlank() }.joinToString(", ")) {
+            GymCard(onClick = { vm.openGym(g.id) }, contentPadding = PaddingValues(14.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                GymRow(g.info.name, listOf(g.info.city, g.ownerName.ifBlank { "Bez vlasnika" }).filter { it.isNotBlank() }.joinToString(", ")) {
                     when {
                         g.status == GymStatus.BLOCKED -> StatusPill("Blokirana", Tone.Error)
                         g.requestedPackage != null -> StatusPill("Traži ${g.requestedPackage?.label}", Tone.Warning)
@@ -81,11 +81,10 @@ internal fun GymsTab(vm: PlatformViewModel, modifier: Modifier) {
 
     if (adding) AddGymSheet(vm, onClose = { adding = false })
     requests?.firstOrNull { it.uid == openRequest }?.let { RequestSheet(vm, it, onClose = { openRequest = null }) }
-    list.firstOrNull { it.id == openGym }?.let { GymSheet(vm, it, onClose = { openGym = null }) }
 }
 
 @Composable
-private fun GymRow(title: String, subtitle: String, trailing: @Composable () -> Unit) {
+internal fun GymRow(title: String, subtitle: String, trailing: @Composable () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Avatar(title)
         Spacer(Modifier.width(12.dp))
@@ -157,92 +156,6 @@ private fun AddGymSheet(vm: PlatformViewModel, onClose: () -> Unit) {
             onClick = { vm.addGym(name, owner, email, phone, pkg, onClose) },
             enabled = name.isNotBlank() && owner.trim().length >= 3 && email.contains("@"),
             loading = busy,
-        )
-    }
-}
-
-@Composable
-private fun GymSheet(vm: PlatformViewModel, gym: Gym, onClose: () -> Unit) {
-    val busy by vm.busy.collectAsStateWithLifecycle()
-    val packages by vm.packages.collectAsStateWithLifecycle()
-    var editing by rememberSaveable { mutableStateOf(false) }
-    var confirmPackage by rememberSaveable { mutableStateOf<GymPackage?>(null) }
-    var confirmBlock by rememberSaveable { mutableStateOf(false) }
-    var deleting by rememberSaveable { mutableStateOf(false) }
-    var typedName by rememberSaveable { mutableStateOf("") }
-    val preset = packages?.get(gym.pkg)?.settings ?: gym.pkg.defaults
-
-    PlatformSheet(vm, gym.info.name, onClose) {
-        if (editing) {
-            SettingsEditor(
-                initial = gym.settings,
-                saving = busy,
-                showEntryCode = true,
-                onSave = {
-                    vm.saveSettings(gym, it)
-                    editing = false
-                },
-                onCancel = { editing = false },
-            )
-            return@PlatformSheet
-        }
-        InfoRow("Vlasnik", gym.ownerName)
-        InfoRow("E-mail", gym.ownerEmail)
-        InfoRow("Telefon", gym.info.phone.ifBlank { "Nije upisan" })
-        InfoRow("Status", if (gym.status == GymStatus.ACTIVE) "Aktivna" else "Blokirana")
-        gym.createdAt?.let { InfoRow("Dodana", Fmt.date(it)) }
-
-        SectionLabel(if (gym.settings.isCustomizedFrom(preset)) "Paket ${gym.pkg.label}, prilagođen" else "Paket")
-        gym.requestedPackage?.let {
-            MessageBanner("Vlasnik traži paket ${it.label}.", Tone.Warning)
-            Spacer(Modifier.height(8.dp))
-        }
-        PackageChips(gym.pkg) { if (it != gym.pkg) confirmPackage = it }
-        Spacer(Modifier.height(8.dp))
-        GymOutlinedButton("Opcije i reklame", onClick = { editing = true }, icon = GymIcons.Edit)
-
-        SectionLabel("Račun teretane")
-        if (gym.status == GymStatus.ACTIVE) {
-            GymOutlinedButton("Blokiraj teretanu", onClick = { confirmBlock = true }, enabled = !busy, icon = GymIcons.Lock)
-        } else {
-            GymButton("Odblokiraj teretanu", onClick = { vm.setStatus(gym, GymStatus.ACTIVE) }, loading = busy)
-        }
-        Spacer(Modifier.height(8.dp))
-        if (deleting) {
-            MessageBanner("Briše se teretana sa svim članarinama, uplatama i ulazima. Ovo se ne može vratiti.", Tone.Error)
-            Spacer(Modifier.height(8.dp))
-            GymTextField(typedName, { typedName = it }, "Za potvrdu upiši: ${gym.info.name}")
-            Spacer(Modifier.height(8.dp))
-            GymButton(
-                "Obriši zauvijek",
-                onClick = { vm.deleteGym(gym, onClose) },
-                enabled = typedName.trim() == gym.info.name.trim(),
-                loading = busy,
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            )
-            GymTextButton("Odustani", onClick = { deleting = false })
-        } else {
-            GymOutlinedButton("Obriši teretanu", onClick = { deleting = true }, enabled = !busy, icon = GymIcons.Close)
-        }
-    }
-
-    confirmPackage?.let { pkg ->
-        ConfirmDialog(
-            title = "Prebaciti na ${pkg.label}?",
-            text = "Sve opcije se vraćaju na postavke paketa ${pkg.label}. Postojeći radnici i članovi ostaju.",
-            action = "Prebaci",
-            onConfirm = { vm.setPackage(gym, pkg) },
-            onDismiss = { confirmPackage = null },
-        )
-    }
-    if (confirmBlock) {
-        ConfirmDialog(
-            title = "Blokirati ${gym.info.name}?",
-            text = "Vlasnik, radnici i članovi odmah gube pristup. Podaci ostaju sačuvani dok je ne odblokiraš.",
-            action = "Blokiraj",
-            onConfirm = { vm.setStatus(gym, GymStatus.BLOCKED) },
-            onDismiss = { confirmBlock = false },
         )
     }
 }

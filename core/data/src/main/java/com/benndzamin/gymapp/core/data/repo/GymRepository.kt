@@ -25,7 +25,7 @@ class GymRepository @Inject constructor(
     private val session: SessionStore,
 ) {
     private val gymRef get() = db.collection("gyms").document(session.gymId)
-    private val plansRef get() = gymRef.collection("plans")
+    private fun plansRef(gymId: String) = db.collection("gyms").document(gymId).collection("plans")
 
     fun gym(): Flow<Gym> = gymRef.snapshots().filter { it.exists() }.map { it.toGym() }
 
@@ -41,14 +41,14 @@ class GymRepository @Inject constructor(
         gymRef.update("requestedPackage", pkg?.key).await()
     }
 
-    fun plans(includeInactive: Boolean = false): Flow<List<Plan>> =
-        plansRef.snapshots().map { snap ->
+    fun plans(includeInactive: Boolean = false, gymId: String = session.gymId): Flow<List<Plan>> =
+        plansRef(gymId).snapshots().map { snap ->
             snap.documents.map { it.toPlan() }
                 .filter { includeInactive || it.active }
                 .sortedBy { it.days }
         }
 
-    suspend fun savePlan(plan: Plan) {
+    suspend fun savePlan(plan: Plan, gymId: String = session.gymId) {
         val data = mapOf(
             "name" to plan.name.trim(),
             "price" to plan.price,
@@ -56,7 +56,7 @@ class GymRepository @Inject constructor(
             "description" to plan.description.trim(),
             "active" to plan.active,
         )
-        val ref = if (plan.id.isBlank()) plansRef.document() else plansRef.document(plan.id)
+        val ref = if (plan.id.isBlank()) plansRef(gymId).document() else plansRef(gymId).document(plan.id)
         ref.set(data).await()
     }
 }
