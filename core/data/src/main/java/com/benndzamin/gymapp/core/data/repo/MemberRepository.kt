@@ -91,7 +91,7 @@ class MemberRepository @Inject constructor(
     /** Osoba s računom u aplikaciji, i kad još nije član nijedne teretane. */
     suspend fun findPerson(email: String): Person {
         val uid = db.collection("emailIndex").document(email.trim().lowercase()).get().await().getString("uid")
-            ?: error("Nema računa s tim e-mailom. Neka se osoba prvo registruje u aplikaciji.")
+            ?: error("Nema računa s tim e-mailom. Napravi članu račun ili neka se sam registruje.")
         return person(uid)
     }
 

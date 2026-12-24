@@ -5,6 +5,7 @@ rules_version = '2';
 //
 //   platformAdmins/{uid}        glavni admin; dodaje se samo ručno u Firebase konzoli (vidi README)
 //   users/{uid}                 osoba; homeGymId = teretana koju vidi kao član, staffGymId = gdje radi
+//   gymAccounts/{uid}           račun koji je napravila teretana, pa ne traži potvrdu e-maila
 //   gymRequests/{uid}           prijava teretane, najviše jedna po računu
 //   gyms/{gymId}                teretana: podaci, izgled, paket i opcije
 //     state/counters            broj radnika i članova (za ograničenja paketa)
@@ -87,7 +88,7 @@ service cloud.firestore {
       allow create: if isSelf(uid)
         && !blocked(uid)
         && request.resource.data.keys().hasOnly(['name', 'nameLower', 'email', 'phone', 'photoUrl',
-             'homeGymId', 'staffGymId', 'createdAt'])
+             'homeGymId', 'staffGymId', 'createdAt', 'addedByGym'])
         && request.resource.data.homeGymId == null
         && request.resource.data.staffGymId == null
         && request.resource.data.email == request.auth.token.email
@@ -139,6 +140,18 @@ service cloud.firestore {
       allow delete: if isPlatform();
     }
 
+    // Računi koje je napravila teretana ulaze bez potvrde e-maila. Ko se sam registruje, ne može ovo upisati,
+    // a osoblje ne može označiti račun koji nije napravljen u njihovoj teretani.
+    match /gymAccounts/{uid} {
+      allow get: if isSelf(uid) || isPlatform();
+      allow create: if request.resource.data.keys().hasOnly(['gymId', 'by', 'at'])
+        && request.resource.data.by == me()
+        && request.resource.data.gymId is string
+        && canTakePayments(request.resource.data.gymId)
+        && get(userPath(uid)).data.get('addedByGym', null) == request.resource.data.gymId;
+      allow delete: if isPlatform();
+    }
+
     // E-mail -> uid, da radnik nađe osobu po tačnom e-mailu bez pregledanja svih korisnika.
     match /emailIndex/{email} {
       allow get: if (signedIn() && email == request.auth.token.email) || isPlatform() || worksAnywhere();
@@ -156,7 +169,7 @@ service cloud.firestore {
       }
       allow get: if isSelf(uid) || staffOfMember();
       allow create, update: if isSelf(uid)
-        && verified()
+        && (verified() || exists(/databases/$(database)/documents/gymAccounts/$(uid)))
         && !blocked(uid)
         && request.resource.data.keys().hasOnly(['secret', 'lastStep', 'issuedAt'])
         && request.resource.data.secret is string
@@ -301,7 +314,8 @@ service cloud.firestore {
             && paidNow())
           || (isSelf(uid) && changed().hasOnly(['name', 'nameLower', 'phone'])
             && request.resource.data.name is string
-            && request.resource.data.name.size() <= 80);
+            && request.resource.data.name.size() <= 80)
+          || (isPlatform() && changed().hasOnly(['name', 'nameLower', 'phone', 'activeUntil']));
         allow delete: if isPlatform()
           || (ownsGym(gymId)
             && countersAfter().members == counters().members - 1

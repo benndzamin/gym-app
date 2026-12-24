@@ -41,7 +41,7 @@ class LoginViewModel @Inject constructor(private val auth: AuthRepository) : Vie
             _state.value = FormState(loading = true)
             runCatching {
                 auth.signIn(email, password)
-                if (!auth.reloadVerified()) {
+                if (!auth.canEnter()) {
                     AuthResult.NeedsVerification
                 } else {
                     auth.ensureProfile()
@@ -94,7 +94,7 @@ class VerifyEmailViewModel @Inject constructor(private val auth: AuthRepository)
     fun check(onVerified: () -> Unit) {
         viewModelScope.launch {
             _state.value = FormState(loading = true)
-            runCatching { auth.reloadVerified().also { if (it) auth.ensureProfile() } }
+            runCatching { auth.canEnter().also { if (it) auth.ensureProfile() } }
                 .onSuccess { verified ->
                     if (verified) {
                         _state.value = FormState()

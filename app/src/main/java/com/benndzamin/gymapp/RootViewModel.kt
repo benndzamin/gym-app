@@ -54,12 +54,14 @@ class RootViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             val user = auth.currentUser
+            // Zapamćen ekran postoji samo ako je osoba već ulazila, pa ga ima i član kojem je račun napravila teretana.
+            val restored = user?.let { session.restore(it.uid) }
             when {
                 user == null -> _start.value = Routes.LOGIN
-                !user.isEmailVerified -> _start.value = Routes.VERIFY
+                !user.isEmailVerified && restored == null -> _start.value = Routes.VERIFY
                 else -> {
                     // Zadnji ekran je zapamćen, pa se otvara odmah i bez interneta.
-                    opened = session.restore(user.uid)
+                    opened = restored
                     _start.value = opened?.let { Routes.home(it.screen) } ?: Routes.LOADING
                     watched.value = user.uid
                 }
@@ -72,7 +74,7 @@ class RootViewModel @Inject constructor(
 
     private fun watch(uid: String): Flow<Pair<String, Account>> =
         accounts.account(uid)
-            .distinctUntilChanged { a, b -> a.screen == b.screen && a.gym?.id == b.gym?.id }
+            .distinctUntilChanged { a, b -> a.screen == b.screen && a.gym?.id == b.gym?.id && a.person.staffGymId == b.person.staffGymId }
             .map { uid to it }
             .retryWhen { _, attempt ->
                 delay((attempt + 1).coerceAtMost(6) * 5_000)
@@ -82,6 +84,14 @@ class RootViewModel @Inject constructor(
     private suspend fun open(uid: String, account: Account) {
         // Pri odjavi baza zabrani čitanje prije nego što se praćenje ugasi.
         if (auth.currentUser?.uid != uid) return
+        // Član bez potvrđenog e-maila je dobio posao u teretani, a osoblje mora potvrditi e-mail.
+        if (account.person.staffGymId != null && !account.state.isPlatformAdmin && auth.currentUser?.isEmailVerified == false && !auth.canEnter()) {
+            session.clear()
+            opened = null
+            watched.value = null
+            _destination.value = Destination(UUID.randomUUID().toString(), Routes.VERIFY)
+            return
+        }
         val next = CachedSession(account.screen, account.gym?.id)
         val previous = opened
         if (next == previous) return

@@ -23,18 +23,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.benndzamin.gymapp.core.data.model.BlockedAccount
-import com.benndzamin.gymapp.core.data.model.Person
-import com.benndzamin.gymapp.core.designsystem.Fmt
 import com.benndzamin.gymapp.core.designsystem.component.Avatar
-import com.benndzamin.gymapp.core.designsystem.component.ConfirmDialog
 import com.benndzamin.gymapp.core.designsystem.component.EmptyState
 import com.benndzamin.gymapp.core.designsystem.component.GymButton
 import com.benndzamin.gymapp.core.designsystem.component.GymCard
 import com.benndzamin.gymapp.core.designsystem.component.GymIcons
-import com.benndzamin.gymapp.core.designsystem.component.GymOutlinedButton
 import com.benndzamin.gymapp.core.designsystem.component.GymTextButton
 import com.benndzamin.gymapp.core.designsystem.component.GymTextField
-import com.benndzamin.gymapp.core.designsystem.component.InfoRow
 import com.benndzamin.gymapp.core.designsystem.component.LoadingBox
 import com.benndzamin.gymapp.core.designsystem.component.ScreenHeader
 import com.benndzamin.gymapp.core.designsystem.component.SectionLabel
@@ -48,7 +43,6 @@ internal fun PeopleTab(vm: PlatformViewModel, modifier: Modifier) {
     val gyms by vm.gyms.collectAsStateWithLifecycle()
     val blocked by vm.blocked.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
-    var openUid by rememberSaveable { mutableStateOf<String?>(null) }
     val gymNames = gyms.orEmpty().associate { it.id to it.info.name }
     val owners = gyms.orEmpty().map { it.ownerUid }.toSet()
     val blockedIds = blocked.orEmpty().associateBy { it.uid }
@@ -59,14 +53,14 @@ internal fun PeopleTab(vm: PlatformViewModel, modifier: Modifier) {
             ScreenHeader("Klijenti")
             GymButton("Dodaj klijenta", onClick = { adding = true })
             Spacer(Modifier.height(12.dp))
-            GymTextField(query, vm::setQuery, "Pretraga po imenu")
+            GymTextField(query, vm::setQuery, "Pretraga: ime, prezime ili teretana")
             Spacer(Modifier.height(8.dp))
         }
         when {
             list == null -> item { LoadingBox(Modifier.height(200.dp)) }
-            list.isEmpty() -> item { EmptyState(GymIcons.Group, "Nema klijenata s tim imenom.") }
+            list.isEmpty() -> item { EmptyState(GymIcons.Group, "Nema nikoga za ovu pretragu.") }
             else -> items(list, key = { it.uid }) { p ->
-                GymCard(onClick = { openUid = p.uid }, contentPadding = PaddingValues(14.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                GymCard(onClick = { vm.openPerson(p.uid) }, contentPadding = PaddingValues(14.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Avatar(p.name)
                         Spacer(Modifier.width(12.dp))
@@ -94,9 +88,6 @@ internal fun PeopleTab(vm: PlatformViewModel, modifier: Modifier) {
     }
 
     if (adding) AddPersonSheet(vm, onClose = { adding = false })
-    list?.firstOrNull { it.uid == openUid }?.let { person ->
-        PersonSheet(vm, person, gymNames, person.uid in owners, blockedIds[person.uid], onClose = { openUid = null })
-    }
 }
 
 @Composable
@@ -134,45 +125,6 @@ private fun AddPersonSheet(vm: PlatformViewModel, onClose: () -> Unit) {
             onClick = { vm.addPerson(name, email, phone, onClose) },
             enabled = name.trim().length >= 3 && email.contains("@"),
             loading = busy,
-        )
-    }
-}
-
-@Composable
-private fun PersonSheet(
-    vm: PlatformViewModel,
-    person: Person,
-    gymNames: Map<String, String>,
-    isOwner: Boolean,
-    blocked: BlockedAccount?,
-    onClose: () -> Unit,
-) {
-    val busy by vm.busy.collectAsStateWithLifecycle()
-    var confirmDelete by rememberSaveable { mutableStateOf(false) }
-    PlatformSheet(vm, person.name, onClose) {
-        InfoRow("E-mail", person.email)
-        InfoRow("Telefon", person.phone.ifBlank { "Nije upisan" })
-        InfoRow("Član", gymNames[person.homeGymId] ?: "Nema teretanu")
-        person.staffGymId?.let { InfoRow(if (isOwner) "Vlasnik teretane" else "Radi u", gymNames[it] ?: "Nepoznato") }
-        person.createdAt?.let { InfoRow("Račun napravljen", Fmt.date(it)) }
-        Spacer(Modifier.height(12.dp))
-        GymOutlinedButton("Pošalji link za novu lozinku", onClick = { vm.sendResetLink(person.email) }, enabled = !busy, icon = GymIcons.Mail)
-        Spacer(Modifier.height(8.dp))
-        if (blocked == null) {
-            GymOutlinedButton("Blokiraj klijenta", onClick = { vm.block(person) }, enabled = !busy, icon = GymIcons.Lock)
-        } else {
-            GymButton("Odblokiraj klijenta", onClick = { vm.unblock(blocked) }, loading = busy)
-        }
-        Spacer(Modifier.height(8.dp))
-        GymOutlinedButton("Obriši klijenta", onClick = { confirmDelete = true }, enabled = !busy, icon = GymIcons.Close)
-    }
-    if (confirmDelete) {
-        ConfirmDialog(
-            title = "Obrisati klijenta ${person.name}?",
-            text = "Brišu se podaci i članstvo, i to se ne može vratiti. Uplate i ulazi ostaju u evidenciji teretane.",
-            action = "Obriši",
-            onConfirm = { vm.deletePerson(person, onClose) },
-            onDismiss = { confirmDelete = false },
         )
     }
 }

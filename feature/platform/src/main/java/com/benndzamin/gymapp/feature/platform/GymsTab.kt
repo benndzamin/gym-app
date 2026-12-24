@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +43,7 @@ import com.benndzamin.gymapp.core.designsystem.component.StatusPill
 import com.benndzamin.gymapp.core.designsystem.component.Tone
 import com.benndzamin.gymapp.core.domain.GymPackage
 import com.benndzamin.gymapp.core.domain.GymStatus
+import com.benndzamin.gymapp.core.domain.matchesSearch
 
 @Composable
 internal fun GymsTab(vm: PlatformViewModel, modifier: Modifier) {
@@ -50,10 +52,13 @@ internal fun GymsTab(vm: PlatformViewModel, modifier: Modifier) {
     var adding by rememberSaveable { mutableStateOf(false) }
     val openGym by vm.openGymId.collectAsStateWithLifecycle()
     var openRequest by rememberSaveable { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val scroll = rememberLazyListState()
     val list = gyms ?: return LoadingBox(modifier)
     list.firstOrNull { it.id == openGym }?.let { return GymScreen(vm, it, modifier) }
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = platformPadding) {
+    val found = list.filter { matchesSearch(query, it.info.name, it.info.city, it.ownerName) }
+    LazyColumn(modifier.fillMaxSize(), state = scroll, contentPadding = platformPadding) {
         item {
             ScreenHeader("Teretane", eyebrow = "${list.size} ukupno")
             GymButton("Dodaj teretanu", onClick = { adding = true })
@@ -64,9 +69,14 @@ internal fun GymsTab(vm: PlatformViewModel, modifier: Modifier) {
                 GymRow(r.gymName, "${r.city}, ${r.ownerName}") { StatusPill("Nova prijava", Tone.Warning) }
             }
         }
-        item { SectionLabel("Sve teretane") }
+        item {
+            SectionLabel("Sve teretane")
+            if (list.isNotEmpty()) GymTextField(query, { query = it }, "Pretraga: teretana, grad ili vlasnik")
+            Spacer(Modifier.height(4.dp))
+        }
         if (list.isEmpty()) item { EmptyState(GymIcons.Gym, "Još nema teretana. Dodaj prvu ili sačekaj prijavu vlasnika.") }
-        items(list, key = { it.id }) { g ->
+        if (list.isNotEmpty() && found.isEmpty()) item { EmptyState(GymIcons.Search, "Nema takve teretane.") }
+        items(found, key = { it.id }) { g ->
             GymCard(onClick = { vm.openGym(g.id) }, contentPadding = PaddingValues(14.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                 GymRow(g.info.name, listOf(g.info.city, g.ownerName.ifBlank { "Bez vlasnika" }).filter { it.isNotBlank() }.joinToString(", ")) {
                     when {

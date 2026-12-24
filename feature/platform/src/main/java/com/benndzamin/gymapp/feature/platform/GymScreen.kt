@@ -1,7 +1,6 @@
 package com.benndzamin.gymapp.feature.platform
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,19 +12,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.benndzamin.gymapp.core.data.model.Gym
@@ -49,59 +48,42 @@ import com.benndzamin.gymapp.core.designsystem.component.SectionLabel
 import com.benndzamin.gymapp.core.designsystem.component.StatusPill
 import com.benndzamin.gymapp.core.designsystem.component.SwitchRow
 import com.benndzamin.gymapp.core.designsystem.component.Tone
-import com.benndzamin.gymapp.core.designsystem.theme.GymColors
 import com.benndzamin.gymapp.core.domain.GymPackage
 import com.benndzamin.gymapp.core.domain.GymStatus
 import com.benndzamin.gymapp.core.domain.StaffRole
+import com.benndzamin.gymapp.core.domain.matchesSearch
+import com.benndzamin.gymapp.feature.staff.NewLoginCard
 import com.benndzamin.gymapp.feature.staff.PlanPicker
 
-private enum class GymSection(val label: String) { STAFF("Osoblje"), MEMBERS("Članovi"), SETTINGS("Postavke") }
+private enum class GymSection(val label: String) { SUMMARY("Pregled"), STAFF("Osoblje"), MEMBERS("Članovi"), SETTINGS("Paket i postavke") }
 
 private enum class Adding { OWNER, WORKER, MEMBER }
 
 private const val EXISTING_ACCOUNT = "Ako račun s tim e-mailom već postoji, koristi se on. Inače se napravi novi i osoba dobije link da postavi lozinku."
 
-/** Jedna teretana: njen vlasnik, radnici, članovi i postavke. */
+/** Jedna teretana: pregled s vlasnikom i brojem ljudi, a iz njega liste i postavke. */
 @Composable
 internal fun GymScreen(vm: PlatformViewModel, gym: Gym, modifier: Modifier) {
     val staff by vm.gymStaff.collectAsStateWithLifecycle()
     val members by vm.gymMembers.collectAsStateWithLifecycle()
-    var section by rememberSaveable(gym.id) { mutableStateOf(GymSection.STAFF) }
+    var section by rememberSaveable(gym.id) { mutableStateOf(GymSection.SUMMARY) }
     var query by rememberSaveable(gym.id) { mutableStateOf("") }
     var adding by rememberSaveable(gym.id) { mutableStateOf<Adding?>(null) }
-    var openStaff by rememberSaveable(gym.id) { mutableStateOf<String?>(null) }
-    var openMember by rememberSaveable(gym.id) { mutableStateOf<String?>(null) }
-    BackHandler(onBack = vm::closeGym)
+    val back = { if (section == GymSection.SUMMARY) vm.closeGym() else section = GymSection.SUMMARY }
+    BackHandler(onBack = back)
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = platformPadding) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = vm::closeGym) { GymIcon(GymIcons.Back, "Nazad na sve teretane") }
-                Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                    Text(gym.info.name, style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        listOf(gym.info.city, "paket ${gym.pkg.label}").filter { it.isNotBlank() }.joinToString(", "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (gym.status == GymStatus.BLOCKED) StatusPill("Blokirana", Tone.Error)
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GymSection.entries.forEach { s ->
-                    FilterChip(
-                        selected = s == section,
-                        onClick = { section = s },
-                        label = { Text(if (s == GymSection.MEMBERS && members != null) "${s.label} (${members?.size})" else s.label) },
-                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = GymColors.Lime, selectedLabelColor = GymColors.OnLime),
-                    )
-                }
-            }
+            BackHeader(
+                title = if (section == GymSection.SUMMARY) gym.info.name else section.label,
+                subtitle = if (section == GymSection.SUMMARY) gym.info.city else gym.info.name,
+                onBack = back,
+            ) { if (gym.status == GymStatus.BLOCKED) StatusPill("Blokirana", Tone.Error) }
         }
         when (section) {
-            GymSection.STAFF -> staffSection(gym, staff, onAdd = { adding = it }, onOpen = { openStaff = it })
-            GymSection.MEMBERS -> membersSection(members, query, { query = it }, onAdd = { adding = Adding.MEMBER }, onOpen = { openMember = it })
+            GymSection.SUMMARY -> item { Summary(vm, gym, staff, members, onAddOwner = { adding = Adding.OWNER }) { section = it } }
+            GymSection.STAFF -> staffSection(gym, staff, query, { query = it }, onAdd = { adding = Adding.WORKER }, onOpen = vm::openPerson)
+            GymSection.MEMBERS -> membersSection(members, query, { query = it }, onAdd = { adding = Adding.MEMBER }, onOpen = vm::openPerson)
             GymSection.SETTINGS -> item { GymSettingsSection(vm, gym) }
         }
     }
@@ -112,59 +94,109 @@ internal fun GymScreen(vm: PlatformViewModel, gym: Gym, modifier: Modifier) {
         Adding.MEMBER -> AddMemberSheet(vm, gym, onClose = { adding = null })
         null -> Unit
     }
-    staff?.firstOrNull { it.uid == openStaff }?.let { person ->
-        StaffSheet(
-            vm,
-            gym,
-            person,
-            onChangeOwner = {
-                openStaff = null
-                adding = Adding.OWNER
-            },
-            onClose = { openStaff = null },
-        )
-    }
-    members?.firstOrNull { it.uid == openMember }?.let { MemberSheet(vm, gym, it, onClose = { openMember = null }) }
 }
 
-private fun LazyListScope.staffSection(gym: Gym, staff: List<StaffMember>?, onAdd: (Adding) -> Unit, onOpen: (String) -> Unit) {
-    if (staff == null) {
-        item { LoadingBox(Modifier.height(200.dp)) }
-        return
-    }
-    val owner = staff.filter { it.role == StaffRole.OWNER }
-    val workers = staff.filter { it.role == StaffRole.WORKER }
-    val max = gym.settings.maxWorkers
-    item { SectionLabel("Vlasnik") }
-    if (owner.isEmpty()) {
-        item {
-            MessageBanner("Teretana trenutno nema vlasnika.", Tone.Warning)
-            Spacer(Modifier.height(8.dp))
-            GymButton("Dodaj vlasnika", onClick = { onAdd(Adding.OWNER) })
+@Composable
+internal fun BackHeader(title: String, subtitle: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
+    Row(Modifier.padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) { GymIcon(GymIcons.Back, "Nazad") }
+        Column(Modifier.weight(1f).padding(start = 4.dp)) {
+            Text(title, style = MaterialTheme.typography.headlineSmall)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
+        trailing()
     }
-    items(owner, key = { it.uid }) { StaffRow(it, onOpen) }
-    item { SectionLabel(if (max == null) "Radnici: ${workers.size}, bez ograničenja" else "Radnici: ${workers.size} od $max") }
-    items(workers, key = { it.uid }) { StaffRow(it, onOpen) }
-    item {
-        Spacer(Modifier.height(8.dp))
-        if (gym.settings.canAddWorker(workers.size)) {
-            GymButton("Dodaj radnika", onClick = { onAdd(Adding.WORKER) })
-        } else {
-            MessageBanner(
-                "Paket ${gym.pkg.label} " + (if (max == 0) "nema račune radnika." else "nema više mjesta za radnike.") +
-                    " Paket ili broj radnika mijenjaš u kartici Postavke.",
-                Tone.Neutral,
+}
+
+@Composable
+private fun Summary(
+    vm: PlatformViewModel,
+    gym: Gym,
+    staff: List<StaffMember>?,
+    members: List<Member>?,
+    onAddOwner: () -> Unit,
+    onOpen: (GymSection) -> Unit,
+) {
+    val max = gym.settings.maxWorkers
+    val hasOwner = gym.ownerUid.isNotBlank()
+    Column {
+        SummaryCard("Vlasnik", if (hasOwner) gym.ownerName else "Dodaj vlasnika", gym.ownerEmail) {
+            if (hasOwner) vm.openPerson(gym.ownerUid) else onAddOwner()
+        }
+        SummaryCard(
+            "Osoblje",
+            staff?.count { it.role == StaffRole.WORKER }?.toString() ?: "...",
+            if (max == null) "Bez ograničenja" else "Paket dozvoljava: $max",
+        ) { onOpen(GymSection.STAFF) }
+        SummaryCard(
+            "Članova",
+            members?.size?.toString() ?: "...",
+            members?.let { list -> "S važećom članarinom: ${list.count { it.isActive() }}" }.orEmpty(),
+        ) { onOpen(GymSection.MEMBERS) }
+        SummaryCard("Paket", gym.pkg.label, if (gym.settings.ads) "S reklamama" else "Bez reklama") { onOpen(GymSection.SETTINGS) }
+    }
+}
+
+@Composable
+private fun SummaryCard(label: String, value: String, detail: String, onClick: () -> Unit) {
+    GymCard(onClick = onClick, contentPadding = PaddingValues(18.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (detail.isNotBlank()) {
+                    Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(
+                value,
+                modifier = Modifier.padding(start = 12.dp),
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.End,
             )
         }
     }
 }
 
+private fun LazyListScope.staffSection(
+    gym: Gym,
+    staff: List<StaffMember>?,
+    query: String,
+    onQuery: (String) -> Unit,
+    onAdd: () -> Unit,
+    onOpen: (String) -> Unit,
+) {
+    if (staff == null) {
+        item { LoadingBox(Modifier.height(200.dp)) }
+        return
+    }
+    val workers = staff.filter { it.role == StaffRole.WORKER }
+    val max = gym.settings.maxWorkers
+    item {
+        if (gym.settings.canAddWorker(workers.size)) {
+            GymButton("Dodaj radnika", onClick = onAdd)
+        } else {
+            MessageBanner(
+                "Paket ${gym.pkg.label} " + (if (max == 0) "nema račune radnika." else "nema više mjesta za radnike.") +
+                    " Mijenjaš ga u kartici Paket.",
+                Tone.Neutral,
+            )
+        }
+        if (workers.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            GymTextField(query, onQuery, "Pretraga po imenu ili prezimenu")
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+    if (workers.isEmpty()) item { EmptyState(GymIcons.Badge, "Teretana još nema radnika.") }
+    items(workers.filter { matchesSearch(query, it.name, it.email) }, key = { it.uid }) { StaffRow(it, onOpen) }
+}
+
 @Composable
 private fun StaffRow(person: StaffMember, onOpen: (String) -> Unit) {
-    val owner = person.role == StaffRole.OWNER
     GymCard(onClick = { onOpen(person.uid) }, contentPadding = PaddingValues(14.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-        GymRow(person.name, person.email) { StatusPill(if (owner) "Vlasnik" else "Radnik", if (owner) Tone.Ok else Tone.Neutral) }
+        GymRow(person.name, person.email) { StatusPill("Radnik", Tone.Neutral) }
     }
 }
 
@@ -179,13 +211,12 @@ private fun LazyListScope.membersSection(
         item { LoadingBox(Modifier.height(200.dp)) }
         return
     }
-    val found = members.filter { it.name.contains(query.trim(), ignoreCase = true) || it.email.contains(query.trim(), ignoreCase = true) }
+    val found = members.filter { matchesSearch(query, it.name, it.email, it.phone) }
     item {
-        Spacer(Modifier.height(12.dp))
         GymButton("Dodaj člana", onClick = onAdd)
         if (members.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
-            GymTextField(query, onQuery, "Pretraga po imenu ili e-mailu")
+            GymTextField(query, onQuery, "Pretraga po imenu ili prezimenu")
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -212,7 +243,7 @@ private fun Hint(text: String) {
 private fun validPerson(name: String, email: String) = name.trim().length >= 3 && email.contains("@")
 
 @Composable
-private fun OwnerSheet(vm: PlatformViewModel, gym: Gym, onClose: () -> Unit) {
+internal fun OwnerSheet(vm: PlatformViewModel, gym: Gym, onClose: () -> Unit) {
     val busy by vm.busy.collectAsStateWithLifecycle()
     val hasOwner = gym.ownerUid.isNotBlank()
     var name by rememberSaveable { mutableStateOf("") }
@@ -259,25 +290,38 @@ private fun AddWorkerSheet(vm: PlatformViewModel, gym: Gym, onClose: () -> Unit)
 @Composable
 private fun AddMemberSheet(vm: PlatformViewModel, gym: Gym, onClose: () -> Unit) {
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val login by vm.newLogin.collectAsStateWithLifecycle()
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("") }
-    PlatformSheet(vm, "Dodaj člana", onClose) {
-        Hint(EXISTING_ACCOUNT)
+    var added by rememberSaveable { mutableStateOf(false) }
+    val close = {
+        vm.clearNewLogin()
+        onClose()
+    }
+    PlatformSheet(vm, if (added) "Član je dodan" else "Dodaj člana", close) {
+        if (added) {
+            val account = login
+            if (account == null) Hint("${name.trim()} već ima račun i prijavljuje se svojom lozinkom.") else NewLoginCard(account)
+            Spacer(Modifier.height(16.dp))
+            GymButton("Gotovo", onClick = close)
+            return@PlatformSheet
+        }
+        Hint("Novi račun radi odmah, bez potvrde e-maila. Ako račun s tim e-mailom već postoji, koristi se on.")
         GymTextField(name, { name = it }, "Ime i prezime")
         Spacer(Modifier.height(8.dp))
         GymTextField(email, { email = it }, "E-mail člana", keyboardType = KeyboardType.Email)
         Spacer(Modifier.height(8.dp))
         GymTextField(phone, { phone = it }, "Telefon", keyboardType = KeyboardType.Phone)
         PaymentForm(vm, gym, busy, "Dodaj člana", validPerson(name, email)) { plan, method ->
-            vm.addMember(gym, name, email, phone, plan, method, onClose)
+            vm.addMember(gym, name, email, phone, plan, method) { added = true }
         }
     }
 }
 
 /** Izbor članarine. Nova teretana još nema nijednu, pa se prva može dodati ovdje. */
 @Composable
-private fun PaymentForm(
+internal fun PaymentForm(
     vm: PlatformViewModel,
     gym: Gym,
     busy: Boolean,
@@ -285,7 +329,7 @@ private fun PaymentForm(
     ready: Boolean,
     onPay: (Plan, String) -> Unit,
 ) {
-    val plans by vm.gymPlans.collectAsStateWithLifecycle()
+    val plans by remember(gym.id) { vm.plans(gym) }.collectAsStateWithLifecycle(null)
     var planId by rememberSaveable { mutableStateOf<String?>(null) }
     var method by rememberSaveable { mutableStateOf("cash") }
     val list = plans ?: return LoadingBox(Modifier.height(120.dp))
@@ -323,95 +367,6 @@ private fun NewPlanForm(vm: PlatformViewModel, gym: Gym, busy: Boolean) {
             onClick = { vm.addPlan(gym, Plan("", name, priceValue ?: 0.0, daysValue ?: 30)) },
             enabled = name.isNotBlank() && priceValue != null && daysValue != null,
             loading = busy,
-        )
-    }
-}
-
-// ---------------- Osoba u teretani ----------------
-
-@Composable
-private fun StaffSheet(vm: PlatformViewModel, gym: Gym, person: StaffMember, onChangeOwner: () -> Unit, onClose: () -> Unit) {
-    val busy by vm.busy.collectAsStateWithLifecycle()
-    var confirmRemove by rememberSaveable { mutableStateOf(false) }
-    var confirmOwner by rememberSaveable { mutableStateOf(false) }
-    val owner = person.role == StaffRole.OWNER
-    PlatformSheet(vm, person.name, onClose) {
-        InfoRow("Uloga", if (owner) "Vlasnik" else "Radnik")
-        InfoRow("E-mail", person.email)
-        if (!owner) {
-            SectionLabel("Prava")
-            SwitchRow("Dodaje članove i upisuje uplate", person.canTakePayments, { vm.setPermissions(gym, person, it, person.canEnterManually) })
-            SwitchRow("Upisuje ulaz bez koda", person.canEnterManually, { vm.setPermissions(gym, person, person.canTakePayments, it) })
-        }
-        Spacer(Modifier.height(12.dp))
-        GymOutlinedButton("Pošalji link za novu lozinku", onClick = { vm.sendResetLink(person.email) }, enabled = !busy, icon = GymIcons.Mail)
-        Spacer(Modifier.height(8.dp))
-        if (owner) {
-            GymOutlinedButton("Promijeni vlasnika", onClick = onChangeOwner, enabled = !busy, icon = GymIcons.Edit)
-        } else {
-            GymOutlinedButton("Postavi za vlasnika", onClick = { confirmOwner = true }, enabled = !busy, icon = GymIcons.Badge)
-        }
-        Spacer(Modifier.height(8.dp))
-        GymOutlinedButton(
-            if (owner) "Ukloni vlasnika" else "Ukloni radnika",
-            onClick = { confirmRemove = true },
-            enabled = !busy,
-            icon = GymIcons.Close,
-        )
-    }
-    if (confirmRemove) {
-        ConfirmDialog(
-            title = "Ukloniti ${person.name}?",
-            text = "Odmah gubi pristup teretani ${gym.info.name}. Račun ostaje, a uplate i ulazi koje je upisao ne brišu se." +
-                if (owner) " Teretana ostaje bez vlasnika dok ne dodaš novog." else "",
-            action = "Ukloni",
-            onConfirm = { if (owner) vm.removeOwner(gym, onClose) else vm.removeWorker(gym, person, onClose) },
-            onDismiss = { confirmRemove = false },
-        )
-    }
-    if (confirmOwner) {
-        ConfirmDialog(
-            title = "Postaviti ${person.name} za vlasnika?",
-            text = if (gym.ownerUid.isBlank()) "Dobija sva prava vlasnika." else "Dobija sva prava vlasnika, a ${gym.ownerName} odmah gubi pristup.",
-            action = "Postavi",
-            onConfirm = { vm.setOwner(gym, person.name, person.email, onClose) },
-            onDismiss = { confirmOwner = false },
-        )
-    }
-}
-
-@Composable
-private fun MemberSheet(vm: PlatformViewModel, gym: Gym, member: Member, onClose: () -> Unit) {
-    val busy by vm.busy.collectAsStateWithLifecycle()
-    var paying by rememberSaveable { mutableStateOf(false) }
-    var confirmRemove by rememberSaveable { mutableStateOf(false) }
-    PlatformSheet(vm, member.name, onClose) {
-        InfoRow("E-mail", member.email)
-        InfoRow("Telefon", member.phone.ifBlank { "Nije upisan" })
-        member.memberNo?.let { InfoRow("Članski broj", it.toString()) }
-        InfoRow("Članarina", member.planName ?: "Nema")
-        member.activeUntil?.let { InfoRow(if (member.isActive()) "Važi do" else "Istekla", Fmt.date(it)) }
-        if (paying) {
-            PaymentForm(vm, gym, busy, "Produži", ready = true) { plan, method ->
-                vm.extend(gym, member, plan, method) { paying = false }
-            }
-            GymTextButton("Odustani", onClick = { paying = false })
-            return@PlatformSheet
-        }
-        Spacer(Modifier.height(12.dp))
-        GymButton("Produži članarinu", onClick = { paying = true }, enabled = !busy)
-        Spacer(Modifier.height(8.dp))
-        GymOutlinedButton("Pošalji link za novu lozinku", onClick = { vm.sendResetLink(member.email) }, enabled = !busy, icon = GymIcons.Mail)
-        Spacer(Modifier.height(8.dp))
-        GymOutlinedButton("Ukloni iz teretane", onClick = { confirmRemove = true }, enabled = !busy, icon = GymIcons.Close)
-    }
-    if (confirmRemove) {
-        ConfirmDialog(
-            title = "Ukloniti člana ${member.name}?",
-            text = "Gubi članarinu i više ne vidi teretanu ${gym.info.name}. Račun ostaje, a uplate i ulazi ostaju u evidenciji.",
-            action = "Ukloni",
-            onConfirm = { vm.removeMember(gym, member, onClose) },
-            onDismiss = { confirmRemove = false },
         )
     }
 }

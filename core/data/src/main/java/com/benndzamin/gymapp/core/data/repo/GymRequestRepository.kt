@@ -17,6 +17,12 @@ class GymRequestRepository @Inject constructor(
     /** Nova prijava, ispravka dok čeka ili ponovno slanje nakon odbijanja. */
     suspend fun submit(gymName: String, city: String, address: String, phone: String, companyId: String) {
         val user = auth.currentUser ?: error("Nisi prijavljen.")
+        user.reload().await()
+        if (!user.isEmailVerified) {
+            user.sendEmailVerification().await()
+            error("Za prijavu teretane potvrdi e-mail. Poslali smo ti link, otvori ga pa pošalji prijavu ponovo.")
+        }
+        user.getIdToken(true).await()
         val ownerName = db.collection("users").document(user.uid).get().await().getString("name").orEmpty()
         db.collection("gymRequests").document(user.uid).set(
             mapOf(

@@ -5,8 +5,10 @@ import com.benndzamin.gymapp.core.data.model.BlockedAccount
 import com.benndzamin.gymapp.core.data.model.Gym
 import com.benndzamin.gymapp.core.data.model.GymInfo
 import com.benndzamin.gymapp.core.data.model.GymRequest
+import com.benndzamin.gymapp.core.data.model.Member
 import com.benndzamin.gymapp.core.data.model.PackagePreset
 import com.benndzamin.gymapp.core.data.model.Person
+import com.benndzamin.gymapp.core.data.model.StaffMember
 import com.benndzamin.gymapp.core.data.util.millis
 import com.benndzamin.gymapp.core.data.util.num
 import com.benndzamin.gymapp.core.data.util.snapshots
@@ -14,12 +16,15 @@ import com.benndzamin.gymapp.core.data.util.str
 import com.benndzamin.gymapp.core.data.util.toGym
 import com.benndzamin.gymapp.core.data.util.toGymRequest
 import com.benndzamin.gymapp.core.data.util.toMap
+import com.benndzamin.gymapp.core.data.util.toMember
 import com.benndzamin.gymapp.core.data.util.toPerson
+import com.benndzamin.gymapp.core.data.util.toStaffMember
 import com.benndzamin.gymapp.core.domain.GymPackage
 import com.benndzamin.gymapp.core.domain.GymSettings
 import com.benndzamin.gymapp.core.domain.GymStatus
 import com.benndzamin.gymapp.core.domain.RequestStatus
 import com.benndzamin.gymapp.core.domain.StaffRole
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.FieldValue
@@ -28,6 +33,7 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.WriteBatch
+import java.util.Date
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
@@ -177,8 +183,6 @@ class PlatformRepository @Inject constructor(
         "addedAt" to FieldValue.serverTimestamp(),
     )
 
-    /** Uid osobe za dodavanje u teretanu. Ako nema račun, napravi ga i pošalje link za lozinku. */
-    suspend fun findOrCreatePerson(name: String, email: String, phone: String): String = accounts.findOrCreate(name, email, phone)
 
     /** Blokirana teretana ostaje sačuvana, ali u njoj niko ništa ne može raditi dok se ne odblokira. */
     suspend fun setStatus(gym: Gym, status: GymStatus) {
@@ -251,13 +255,51 @@ class PlatformRepository @Inject constructor(
 
     // ---- klijenti ----
 
-    /** Osobe čije ime počinje s [query] (najviše [limit]). */
-    fun people(query: String, limit: Long = 50): Flow<List<Person>> {
-        val q = query.trim().lowercase()
-        val base = db.collection("users").orderBy("nameLower")
-        val filtered = if (q.isEmpty()) base else base.startAt(q).endAt(q + "\uf8ff")
-        return filtered.limit(limit).snapshots().map { snap -> snap.documents.map { it.toPerson() } }
+    /** Osobe po imenu. Pretraga radi u aplikaciji, jer Firestore ne može tražiti po dijelu imena. */
+    fun people(limit: Long = 1_000): Flow<List<Person>> =
+        db.collection("users").orderBy("nameLower").limit(limit).snapshots().map { snap -> snap.documents.map { it.toPerson() } }
+
+    /** Null kad je račun obrisan. */
+    fun person(uid: String): Flow<Person?> =
+        db.collection("users").document(uid).snapshots().map { if (it.exists()) it.toPerson() else null }
+
+    fun staffMember(gymId: String, uid: String): Flow<StaffMember?> =
+        gymsRef.document(gymId).collection("staff").document(uid).snapshots().map { if (it.exists()) it.toStaffMember() else null }
+
+    fun member(gymId: String, uid: String): Flow<Member?> =
+        gymsRef.document(gymId).collection("members").document(uid).snapshots().map { if (it.exists()) it.toMember() else null }
+
+    /** Ime i telefon stoje i u teretanama, pa se svuda mijenjaju u istom koraku. */
+    suspend fun updatePerson(uid: String, name: String, phone: String) {
+        val userRef = db.collection("users").document(uid)
+        db.runTransaction { tx ->
+            val person = tx.get(userRef).toPerson()
+            val workGym = person.staffGymId?.let { tx.get(gymsRef.document(it)) }?.takeIf { it.exists() }
+            val staff = workGym?.let { tx.get(it.reference.collection("staff").document(uid)) }?.takeIf { it.exists() }
+            val member = person.homeGymId?.let { tx.get(gymsRef.document(it).collection("members").document(uid)) }?.takeIf { it.exists() }
+            val data = mapOf("name" to name.trim(), "nameLower" to name.trim().lowercase(), "phone" to phone.trim())
+            tx.update(userRef, data)
+            member?.let { tx.update(it.reference, data) }
+            staff?.let { tx.update(it.reference, "name", name.trim()) }
+            if (workGym?.str("ownerUid") == uid) tx.update(workGym.reference, "ownerName", name.trim())
+            tx.set(db.collection("auditLog").document(), logData("Izmijenjeni podaci: ${name.trim()}"))
+            null
+        }.await()
     }
+
+    /** Ispravka datuma isteka bez uplate. Smije samo glavni admin. */
+    suspend fun setActiveUntil(gymId: String, member: Member, until: Long) {
+        val batch = db.batch()
+        batch.update(gymsRef.document(gymId).collection("members").document(member.uid), "activeUntil", Timestamp(Date(until)))
+        batch.log("Ispravljen datum članarine: ${member.name}")
+        batch.commit().await()
+    }
+
+    suspend fun uidByEmail(email: String): String? = accounts.existing(email)
+
+    /** Član koji ulazi bez potvrde e-maila, isto kao kad ga doda sama teretana. */
+    suspend fun createMember(name: String, email: String, phone: String, gymId: String): NewLogin =
+        accounts.createMember(name, email, phone, gymId)
 
     suspend fun addPerson(name: String, email: String, phone: String) {
         if (accounts.existing(email) != null) error("Račun s tim e-mailom već postoji.")
@@ -312,7 +354,7 @@ class PlatformRepository @Inject constructor(
             changes.forEach { (path, data) -> tx.update(db.document(path), data) }
             staff?.let { tx.delete(it.reference) }
             member?.let { tx.delete(it.reference) }
-            for (collection in listOf("users", "qrSecrets", "gymRequests")) {
+            for (collection in listOf("users", "qrSecrets", "gymRequests", "gymAccounts")) {
                 tx.delete(db.collection(collection).document(person.uid))
             }
             if (person.email.isNotBlank()) tx.delete(db.collection("emailIndex").document(person.email))

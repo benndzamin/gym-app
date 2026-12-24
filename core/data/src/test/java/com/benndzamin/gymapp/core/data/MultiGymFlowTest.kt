@@ -197,7 +197,7 @@ class MultiGymFlowTest {
         assertEquals(2L, member.members.myProfile().first { it.memberNo != 1L }.memberNo)
 
         // Brisanje klijenta i teretane.
-        val person = boss.platform.people("Član Novo").first { list -> list.any { it.uid == member.uid } }.first { it.uid == member.uid }
+        val person = boss.platform.people().first { list -> list.any { it.uid == member.uid } }.first { it.uid == member.uid }
         boss.platform.deletePerson(person)
         member.waitFor(HomeScreen.ACCOUNT_BLOCKED)
         assertEquals(0, owner.gym.counters().first { it.members == 0 }.members)
@@ -272,6 +272,49 @@ class MultiGymFlowTest {
         boss.members.removeMember(member.uid, id)
         member.waitFor(HomeScreen.NO_GYM)
         boss.platform.deleteGym(gym())
+    }
+
+    @Test
+    fun memberAddedByGymSkipsEmailVerification() = onPhone {
+        val boss = Phone(DEFAULT).apply { register("Glavni Admin") }
+        makePlatformAdmin(boss.uid)
+        boss.waitFor(HomeScreen.PLATFORM_ADMIN)
+        firebaseApp("account-creator")
+        val owner = Phone("vlasnica").apply { register("Vlasnica Treća") }
+        val id = boss.platform.addGym("Breza $run", "Vlasnica Treća", owner.email, "", GymPackage.BASIC)
+        owner.waitFor(HomeScreen.OWNER)
+        owner.gym.savePlan(Plan("", "Mjesečna", 50.0, 30))
+        val plan = owner.gym.plans().first { it.isNotEmpty() }.single()
+
+        val added = Phone("dodan")
+        val login = owner.creator.createMember("Dodan Član", added.email, "061", id)
+        owner.members.recordPayment(login.uid, plan.id, "cash")
+        added.authRepo.signIn(login.email, login.password)
+        assertEquals(false, added.auth.currentUser!!.isEmailVerified)
+        assertTrue(added.authRepo.canEnter())
+        assertEquals(id, added.waitFor(HomeScreen.MEMBER).gym!!.id)
+
+        // Ko se sam registruje, ne ulazi dok ne potvrdi e-mail.
+        val self = Phone("sam")
+        self.authRepo.register("Sam Registrovan", self.email, "", PASSWORD, ownsGym = false)
+        assertEquals(false, self.authRepo.canEnter())
+        self.verify()
+        assertTrue(self.authRepo.canEnter())
+
+        // Glavni admin mijenja podatke svuda gdje stoje.
+        boss.platform.updatePerson(login.uid, "Novo Ime", "062")
+        val member = boss.platform.member(id, login.uid).first { it?.name == "Novo Ime" }!!
+        assertEquals("062", member.phone)
+        boss.platform.updatePerson(owner.uid, "Nova Vlasnica", "")
+        assertEquals("Nova Vlasnica", boss.platform.gyms().first { list -> list.any { it.ownerName == "Nova Vlasnica" } }.first { it.id == id }.ownerName)
+        val until = System.currentTimeMillis() + 90L * 24 * 60 * 60 * 1000
+        boss.platform.setActiveUntil(id, member, until)
+        assertEquals(until, added.members.myProfile().first { it.activeUntil == until }.activeUntil)
+
+        // Kad počne raditi u teretani, i on mora potvrditi e-mail.
+        owner.staff.addWorker("Novo Ime", added.email, true, true)
+        assertEquals(false, added.authRepo.canEnter())
+        boss.platform.deleteGym(boss.platform.gyms().first().first { it.id == id })
     }
 
     // ---- pomoćno ----

@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -61,6 +62,8 @@ internal val platformPadding = PaddingValues(horizontal = 20.dp, vertical = 12.d
 @Composable
 fun PlatformHome(onChangePassword: () -> Unit, onSignedOut: () -> Unit, vm: PlatformViewModel = hiltViewModel()) {
     var tab by rememberSaveable { mutableStateOf(Tab.GYMS) }
+    val saved = rememberSaveableStateHolder()
+    val openPerson by vm.openPersonUid.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val notice by vm.notice.collectAsStateWithLifecycle()
     LaunchedEffect(notice) {
@@ -77,14 +80,20 @@ fun PlatformHome(onChangePassword: () -> Unit, onSignedOut: () -> Unit, vm: Plat
             tab = Tab.entries[it]
             // Dodir na Teretane uvijek vodi na listu svih teretana.
             if (tab == Tab.GYMS) vm.closeGym()
+            vm.closePerson()
         } },
     ) { inner ->
         val modifier = Modifier.padding(inner)
-        when (tab) {
-            Tab.GYMS -> GymsTab(vm, modifier)
-            Tab.PEOPLE -> PeopleTab(vm, modifier)
-            Tab.PACKAGES -> PackagesTab(vm, modifier)
-            Tab.PROFILE -> ProfileTab(vm, modifier, onChangePassword, onSignedOut)
+        val uid = openPerson
+        // Lista ispod profila pamti gdje je stala, pa "nazad" vraća na isto mjesto.
+        saved.SaveableStateProvider(if (uid != null) "profile-$uid" else tab.name) {
+            when {
+                uid != null -> ProfileScreen(vm, modifier)
+                tab == Tab.GYMS -> GymsTab(vm, modifier)
+                tab == Tab.PEOPLE -> PeopleTab(vm, modifier)
+                tab == Tab.PACKAGES -> PackagesTab(vm, modifier)
+                else -> ProfileTab(vm, modifier, onChangePassword, onSignedOut)
+            }
         }
     }
 }

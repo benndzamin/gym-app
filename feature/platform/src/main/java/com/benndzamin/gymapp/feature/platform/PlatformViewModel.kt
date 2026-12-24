@@ -14,33 +14,38 @@ import com.benndzamin.gymapp.core.data.model.StaffMember
 import com.benndzamin.gymapp.core.data.repo.AuthRepository
 import com.benndzamin.gymapp.core.data.repo.GymRepository
 import com.benndzamin.gymapp.core.data.repo.MemberRepository
+import com.benndzamin.gymapp.core.data.repo.NewLogin
 import com.benndzamin.gymapp.core.data.repo.PlatformRepository
 import com.benndzamin.gymapp.core.data.repo.StaffRepository
 import com.benndzamin.gymapp.core.data.util.userMessage
 import com.benndzamin.gymapp.core.domain.GymPackage
 import com.benndzamin.gymapp.core.domain.GymSettings
 import com.benndzamin.gymapp.core.domain.GymStatus
+import com.benndzamin.gymapp.core.domain.matchesSearch
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** Poruka na dnu ekrana ili u otvorenom prozoru. */
 data class Notice(val text: String, val isError: Boolean)
 
-@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+/** Osoba sa svojim poslom i članstvom, za ekran profila. */
+data class Profile(val person: Person, val staff: StaffMember?, val member: Member?)
+
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class PlatformViewModel @Inject constructor(
     private val platform: PlatformRepository,
@@ -63,7 +68,6 @@ class PlatformViewModel @Inject constructor(
 
     val gymStaff: StateFlow<List<StaffMember>?> = inOpenGym { staff.staff(it) }
     val gymMembers: StateFlow<List<Member>?> = inOpenGym { members.members(it) }
-    val gymPlans: StateFlow<List<Plan>?> = inOpenGym { gymData.plans(gymId = it) }
 
     /** Pri otvaranju druge teretane prvo se isprazni, da se ne vide ljudi iz prethodne. */
     private fun <T : Any> inOpenGym(source: (String) -> Flow<T>): StateFlow<T?> = _openGymId.flatMapLatest { id ->
@@ -76,7 +80,44 @@ class PlatformViewModel @Inject constructor(
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
-    val people: StateFlow<List<Person>?> = _query.debounce(300).flatMapLatest { platform.people(it) }.state()
+    /** Traži po imenu, prezimenu, e-mailu, telefonu i nazivu teretane. */
+    val people: StateFlow<List<Person>?> = combine(platform.people(), gyms, _query) { list, gyms, q ->
+        val names = gyms.orEmpty().associate { it.id to it.info.name }
+        list.filter { matchesSearch(q, it.name, it.email, it.phone, names[it.staffGymId], names[it.homeGymId]) }
+    }.state()
+
+    // ---- otvoren profil ----
+
+    private val _openPersonUid = MutableStateFlow<String?>(null)
+    val openPersonUid: StateFlow<String?> = _openPersonUid.asStateFlow()
+
+    val profile: StateFlow<Profile?> = _openPersonUid.flatMapLatest { uid ->
+        flow<Profile?> {
+            emit(null)
+            if (uid != null) emitAll(platform.person(uid).flatMapLatest { if (it == null) flowOf(null) else profileOf(it) })
+        }.catch { _notice.value = Notice(it.userMessage(), isError = true) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private fun profileOf(person: Person): Flow<Profile> = combine(
+        person.staffGymId?.let { platform.staffMember(it, person.uid) } ?: flowOf(null),
+        person.homeGymId?.let { platform.member(it, person.uid) } ?: flowOf(null),
+    ) { staff, member -> Profile(person, staff, member) }
+
+    fun openPerson(uid: String) {
+        _openPersonUid.value = uid
+    }
+
+    fun closePerson() {
+        _openPersonUid.value = null
+    }
+
+    /** Račun upravo dodanog člana, dok ga glavni admin ne preda. */
+    private val _newLogin = MutableStateFlow<NewLogin?>(null)
+    val newLogin: StateFlow<NewLogin?> = _newLogin.asStateFlow()
+
+    fun clearNewLogin() {
+        _newLogin.value = null
+    }
 
     private val _notice = MutableStateFlow<Notice?>(null)
     val notice: StateFlow<Notice?> = _notice.asStateFlow()
@@ -85,6 +126,10 @@ class PlatformViewModel @Inject constructor(
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
     val email: String get() = auth.currentUser?.email.orEmpty()
+
+    /** Profil može biti iz druge teretane nego što je otvorena, pa se teretana navodi. */
+    fun plans(gym: Gym): Flow<List<Plan>> =
+        gymData.plans(gymId = gym.id).catch { _notice.value = Notice(it.userMessage(), isError = true) }
 
     private fun <T> Flow<T>.state(): StateFlow<T?> =
         catch { _notice.value = Notice(it.userMessage(), isError = true) }
@@ -170,7 +215,8 @@ class PlatformViewModel @Inject constructor(
 
     fun addMember(gym: Gym, name: String, email: String, phone: String, plan: Plan, method: String, onDone: () -> Unit) =
         action("${name.trim()} je sada član teretane ${gym.info.name}.", onDone) {
-            val uid = platform.findOrCreatePerson(name, email, phone)
+            val uid = platform.uidByEmail(email)
+                ?: platform.createMember(name, email, phone, gym.id).also { _newLogin.value = it }.uid
             if (members.isMember(uid, gym.id)) error("Ova osoba je već član. Članarinu produži na njenom profilu.")
             members.recordPayment(uid, plan.id, method, gym.id)
             platform.record("${gym.info.name}: dodan član ${name.trim()}")
@@ -193,6 +239,12 @@ class PlatformViewModel @Inject constructor(
     fun addPerson(name: String, email: String, phone: String, onDone: () -> Unit) =
         action("Račun je napravljen, a link za lozinku poslan.", onDone) { platform.addPerson(name, email, phone) }
 
+    fun updatePerson(person: Person, name: String, phone: String, onDone: () -> Unit) =
+        action("Podaci su sačuvani.", onDone) { platform.updatePerson(person.uid, name, phone) }
+
+    fun setActiveUntil(gym: Gym, member: Member, until: Long) =
+        action("Datum članarine je ispravljen.") { platform.setActiveUntil(gym.id, member, until) }
+
     fun sendResetLink(email: String) =
         action("Link za novu lozinku poslan na $email.") { platform.sendResetLink(email) }
 
@@ -200,8 +252,8 @@ class PlatformViewModel @Inject constructor(
 
     fun unblock(account: BlockedAccount) = action("${account.name} ponovo ima pristup.") { platform.unblock(account) }
 
-    fun deletePerson(person: Person, onDone: () -> Unit) =
-        action("Podaci klijenta ${person.name} su obrisani.", onDone) { platform.deletePerson(person) }
+    fun deletePerson(person: Person) =
+        action("Podaci klijenta ${person.name} su obrisani.", onDone = ::closePerson) { platform.deletePerson(person) }
 
     // ---- paketi ----
 

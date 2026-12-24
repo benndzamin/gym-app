@@ -72,6 +72,17 @@ class AuthRepository @Inject constructor(
         return auth.currentUser?.isEmailVerified == true
     }
 
+    /**
+     * Smije li prijavljena osoba u aplikaciju. Ko se sam registrovao mora potvrditi e-mail. Član kojem je
+     * račun napravila teretana ulazi odmah, ali ako počne raditi u teretani, i on mora potvrditi e-mail.
+     */
+    suspend fun canEnter(): Boolean {
+        if (reloadVerified()) return true
+        val uid = auth.currentUser?.uid ?: return false
+        if (!db.collection("gymAccounts").document(uid).get().await().exists()) return false
+        return db.collection("users").document(uid).get().await().getString("staffGymId") == null
+    }
+
     suspend fun sendPasswordReset(email: String) {
         auth.sendPasswordResetEmail(email.trim()).await()
     }

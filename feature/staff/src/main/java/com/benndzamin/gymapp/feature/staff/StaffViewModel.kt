@@ -12,15 +12,18 @@ import com.benndzamin.gymapp.core.data.model.Membership
 import com.benndzamin.gymapp.core.data.model.Person
 import com.benndzamin.gymapp.core.data.model.Plan
 import com.benndzamin.gymapp.core.data.model.StaffMember
+import com.benndzamin.gymapp.core.data.repo.AccountCreator
 import com.benndzamin.gymapp.core.data.repo.AuthRepository
 import com.benndzamin.gymapp.core.data.repo.CheckInRepository
 import com.benndzamin.gymapp.core.data.repo.GymRepository
 import com.benndzamin.gymapp.core.data.repo.MemberRepository
+import com.benndzamin.gymapp.core.data.repo.NewLogin
 import com.benndzamin.gymapp.core.data.repo.SessionStore
 import com.benndzamin.gymapp.core.data.repo.StaffRepository
 import com.benndzamin.gymapp.core.data.util.isNetworkError
 import com.benndzamin.gymapp.core.data.util.userMessage
 import com.benndzamin.gymapp.core.domain.EntryCode
+import com.benndzamin.gymapp.core.domain.matchesSearch
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.UUID
@@ -38,6 +41,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Šta radnik vidi nakon skena. */
@@ -53,6 +57,12 @@ data class NewMemberUi(
     val open: Boolean = false,
     val loading: Boolean = false,
     val person: Person? = null,
+    /** Forma za člana koji nema račun. */
+    val writing: Boolean = false,
+    /** Osoba još nema račun. Napravi se tek uz uplatu, da ne ostane račun bez članstva. */
+    val withoutAccount: Boolean = false,
+    /** Podaci za prijavu novog računa, da ih osoblje preda članu. */
+    val login: NewLogin? = null,
     val paidUntil: Long? = null,
     val error: String? = null,
 )
@@ -67,6 +77,7 @@ class StaffViewModel @Inject constructor(
     private val staff: StaffRepository,
     private val session: SessionStore,
     private val auth: AuthRepository,
+    private val accounts: AccountCreator,
 ) : ViewModel() {
 
     /** Svake minute ponovo pitaj bazu, da članovi stariji od 90 min ispadnu s liste. */
@@ -91,12 +102,7 @@ class StaffViewModel @Inject constructor(
     val memberList: StateFlow<List<Member>?> = members.members()
         .catch { emit(emptyList()) }
         .combine(query) { list, q ->
-            val needle = q.trim().lowercase()
-            if (needle.isEmpty()) list
-            else list.filter {
-                it.name.lowercase().contains(needle) || it.email.lowercase().contains(needle) ||
-                    it.phone.contains(needle) || it.memberNo?.toString()?.contains(needle) == true
-            }
+            list.filter { matchesSearch(q, it.name, it.email, it.phone, it.memberNo?.toString()) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -223,6 +229,27 @@ class StaffViewModel @Inject constructor(
 
     fun findByUid(uid: String) = find { members.person(uid) }
 
+    fun writeNewMember() {
+        _newMember.value = NewMemberUi(open = true, writing = true)
+    }
+
+    /** Član bez računa. Ako račun s tim e-mailom ipak postoji, nastavlja se s njim. */
+    fun submitNewMember(name: String, email: String, phone: String) {
+        viewModelScope.launch {
+            _newMember.value = _newMember.value.copy(loading = true, error = null)
+            runCatching { accounts.existing(email) }
+                .onSuccess { uid ->
+                    if (uid != null) {
+                        findByUid(uid)
+                    } else {
+                        val person = Person("", name.trim(), email.trim().lowercase(), phone.trim(), null, null, null)
+                        _newMember.value = NewMemberUi(open = true, person = person, withoutAccount = true)
+                    }
+                }
+                .onFailure { _newMember.value = _newMember.value.copy(loading = false, error = it.userMessage()) }
+        }
+    }
+
     private fun find(load: suspend () -> Person) {
         viewModelScope.launch {
             _newMember.value = NewMemberUi(open = true, loading = true)
@@ -243,11 +270,19 @@ class StaffViewModel @Inject constructor(
     /** Prva uplata: osoba postaje član i teretana joj se sama pojavi u aplikaciji. */
     fun recordFirstPayment(planId: String, method: String) {
         val person = _newMember.value.person ?: return
+        if (_newMember.value.loading) return
         viewModelScope.launch {
-            _newMember.value = NewMemberUi(open = true, person = person, loading = true)
-            runCatching { members.recordPayment(person.uid, planId, method) }
-                .onSuccess { _newMember.value = NewMemberUi(open = true, person = person, paidUntil = it) }
-                .onFailure { _newMember.value = NewMemberUi(open = true, person = person, error = it.userMessage()) }
+            _newMember.update { it.copy(loading = true, error = null) }
+            runCatching {
+                if (_newMember.value.withoutAccount) {
+                    val login = accounts.createMember(person.name, person.email, person.phone, session.gymId)
+                    // Zapamti odmah: ako uplata ne uspije, ponovni pokušaj ne smije praviti drugi račun.
+                    _newMember.update { it.copy(person = person.copy(uid = login.uid), login = login, withoutAccount = false) }
+                }
+                members.recordPayment(_newMember.value.person?.uid ?: person.uid, planId, method)
+            }
+                .onSuccess { until -> _newMember.update { it.copy(loading = false, paidUntil = until) } }
+                .onFailure { e -> _newMember.update { it.copy(loading = false, error = e.userMessage()) } }
         }
     }
 

@@ -323,6 +323,29 @@ test('glavni admin u teretani dodaje člana uz uplatu, članarinu i radnika', as
 
 test('ni glavni admin ne dodaje člana bez uplate', () => assertFails(firstPayment('boss', 'novi', { skip: ['payment'] })));
 
+test('račun koji napravi teretana radi bez potvrde e-maila, a vlastita registracija ne', async () => {
+  const mark = (as, uid, gymId = 'A') =>
+    setDoc(doc(db(as), `gymAccounts/${uid}`), { gymId, by: as, at: Timestamp.now() });
+  const secret = (uid) => setDoc(doc(db(uid, false), `qrSecrets/${uid}`), { secret: 's', lastStep: 0, issuedAt: Timestamp.now() });
+  await assertSucceeds(setDoc(doc(db('gost', false), 'users/gost'), person('gost', { addedByGym: 'A' })));
+  await assertFails(secret('gost'));
+  await assertFails(mark('gost', 'gost'));
+  await assertFails(mark('ownerB', 'gost', 'B'));
+  await assertFails(mark('ownerB', 'gost', 'A'));
+  await assertSucceeds(mark('workA', 'gost'));
+  await assertSucceeds(secret('gost'));
+  // Ko se sam registrovao, ne može preskočiti potvrdu ni uz pomoć osoblja.
+  await assertFails(mark('workA', 'novi'));
+  await assertFails(updateDoc(doc(db('novi'), 'users/novi'), { addedByGym: 'A' }));
+  await assertFails(secret('novi'));
+});
+
+test('glavni admin mijenja podatke i datum člana, a osoblje ne može datum bez uplate', async () => {
+  const change = { name: 'Maja Nova', nameLower: 'maja nova', phone: '1', activeUntil: soon(60) };
+  await assertSucceeds(updateDoc(doc(db('boss'), 'gyms/A/members/maja'), change));
+  await assertFails(updateDoc(doc(db('ownerA'), 'gyms/A/members/maja'), { activeUntil: soon(99) }));
+});
+
 test('vlasnik ukloni člana, pa član opet nema teretanu', async () => {
   const run = (as) => {
     const d = db(as);

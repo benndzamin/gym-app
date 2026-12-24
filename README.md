@@ -52,6 +52,7 @@ platformAdmins/{uid}      glavni admini, dodaju se samo ručno u konzoli
 users/{uid}               osoba; homeGymId = gdje je član, staffGymId = gdje radi
 emailIndex/{email}        pronalazak osobe po e-mailu
 qrSecrets/{uid}           ključ za kod za ulaz
+gymAccounts/{uid}         račun koji je napravila teretana, ulazi bez potvrde e-maila
 gymRequests/{uid}         prijave teretana, jedna po računu
 packages/{ključ}          izmijenjeni paketi
 blocked/{uid}             blokirani i obrisani računi
@@ -71,6 +72,7 @@ gyms/{id}/state, staff, members, plans, payments, checkins
 Sve gore radi na besplatnom Spark planu. Blaze postaje potreban za:
 
 - **Potpuno brisanje tuđe prijave.** Sada se podaci obrišu, a račun ostane blokiran, pa se isti e-mail ne može ponovo registrovati.
+- **Promjenu tuđeg e-maila za prijavu ili tuđe lozinke.** Sada osoba dobije link i sama postavi novu lozinku.
 - **Potvrdu broja telefona SMS-om.**
 - **Provjeru koda na serveru**, bez čitanja ključa člana na telefonu osoblja.
 
@@ -112,6 +114,7 @@ firebase deploy --only firestore
 1. Vlasnik se registruje, izabere **Imam teretanu** i pošalje prijavu. Glavni admin je odobri i odabere paket. Glavni admin može teretanu dodati i sam.
 2. Vlasnik u **Članarine** doda vrste članarina, a u **Radnici** napravi račun radniku. Radnik dobije e-mail da postavi lozinku.
 3. Član se registruje i pokaže lični kod na recepciji. Osoblje izabere **Članovi > Dodaj člana**, skenira kod ili upiše e-mail i potvrdi uplatu.
+4. Ako član nema račun, osoblje mu ga napravi pri istom koraku i preda mu lozinku. Taj račun radi bez potvrde e-maila. Ko se sam registruje, mora potvrditi e-mail.
 
 ---
 

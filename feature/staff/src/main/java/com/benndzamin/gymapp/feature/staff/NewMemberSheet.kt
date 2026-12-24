@@ -43,6 +43,7 @@ import com.benndzamin.gymapp.core.data.model.Person
 import com.benndzamin.gymapp.core.designsystem.Fmt
 import com.benndzamin.gymapp.core.designsystem.component.Avatar
 import com.benndzamin.gymapp.core.designsystem.component.GymButton
+import com.benndzamin.gymapp.core.designsystem.component.GymIcons
 import com.benndzamin.gymapp.core.designsystem.component.GymOutlinedButton
 import com.benndzamin.gymapp.core.designsystem.component.GymTextField
 import com.benndzamin.gymapp.core.designsystem.component.InfoRow
@@ -74,12 +75,14 @@ internal fun NewMemberSheet(vm: StaffViewModel) {
             val person = ui.person
             val paidUntil = ui.paidUntil
             when {
+                person == null && ui.writing -> WriteMember(vm, ui)
                 person == null -> FindPerson(vm, ui)
                 paidUntil == null -> FirstPayment(vm, ui, person)
                 else -> {
                     Text("Uplata je upisana", style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(12.dp))
-                    MessageBanner("${person.name} je sada član do ${Fmt.date(paidUntil)} Teretana se pojavila na telefonu člana.", Tone.Ok)
+                    MessageBanner("${person.name} je sada član do ${Fmt.date(paidUntil)}" + if (ui.login == null) " Teretana se pojavila na telefonu člana." else "", Tone.Ok)
+                    ui.login?.let { NewLoginCard(it) }
                     Spacer(Modifier.height(16.dp))
                     GymButton("Gotovo", onClick = vm::closeNewMember)
                 }
@@ -119,19 +122,45 @@ private fun FindPerson(vm: StaffViewModel, ui: NewMemberUi) {
         Spacer(Modifier.height(8.dp))
     }
     GymButton("Pronađi člana", onClick = { vm.findByEmail(email) }, enabled = email.contains("@"), loading = ui.loading)
-    Spacer(Modifier.height(8.dp))
+    SectionLabel("Član nema račun?")
+    GymOutlinedButton("Napravi mu račun", onClick = vm::writeNewMember, enabled = !ui.loading, icon = GymIcons.Add)
+}
+
+@Composable
+private fun WriteMember(vm: StaffViewModel, ui: NewMemberUi) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
+    var phone by rememberSaveable { mutableStateOf("") }
+    Text("Novi član", style = MaterialTheme.typography.headlineSmall)
     Text(
-        "Član se prvo registruje u aplikaciji.",
-        style = MaterialTheme.typography.bodySmall,
+        "Račun radi odmah, bez potvrde e-maila. Provjeri da je e-mail tačan, jer na njega stiže nova lozinka ako je član zaboravi.",
+        style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(12.dp))
+    GymTextField(name, { name = it }, "Ime i prezime")
+    Spacer(Modifier.height(8.dp))
+    GymTextField(email, { email = it }, "E-mail", keyboardType = KeyboardType.Email)
+    Spacer(Modifier.height(8.dp))
+    GymTextField(phone, { phone = it }, "Telefon", keyboardType = KeyboardType.Phone)
+    ui.error?.let {
+        Spacer(Modifier.height(8.dp))
+        MessageBanner(it, Tone.Error)
+    }
+    Spacer(Modifier.height(12.dp))
+    GymButton(
+        "Dalje na članarinu",
+        onClick = { vm.submitNewMember(name, email, phone) },
+        enabled = name.trim().length >= 3 && email.contains("@"),
+        loading = ui.loading,
     )
 }
 
 @Composable
 private fun FirstPayment(vm: StaffViewModel, ui: NewMemberUi, person: Person) {
     val plans by vm.plans.collectAsStateWithLifecycle()
-    var planId by rememberSaveable(person.uid) { mutableStateOf<String?>(null) }
-    var method by rememberSaveable(person.uid) { mutableStateOf("cash") }
+    var planId by rememberSaveable(person.email) { mutableStateOf<String?>(null) }
+    var method by rememberSaveable(person.email) { mutableStateOf("cash") }
     val plan = plans.firstOrNull { it.id == planId }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
