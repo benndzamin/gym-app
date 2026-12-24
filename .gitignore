@@ -28,3 +28,6 @@ ui-debug.log
 app/google-services.json
 
 functions/.env*
+
+# Testovi pravila
+firestore-tests/node_modules

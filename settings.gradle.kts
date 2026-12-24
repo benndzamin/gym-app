@@ -25,6 +25,7 @@ rootProject.name = "GymApp"
 include(":app")
 include(":core:designsystem")
 include(":core:data")
+include(":core:domain")
 include(":feature:auth")
 include(":feature:member")
 include(":feature:staff")

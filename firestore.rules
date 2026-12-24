@@ -1,120 +1,353 @@
 rules_version = '2';
 
-// Besplatna verzija (bez Cloud Functions): sve upisuje aplikacija, a ova pravila su jedina zaštita.
-// Podrazumijevano je sve zabranjeno. Uloga je u profilu users/{uid}.role.
-// Prvog administratora postavlja vlasnik ručno u Firebase konzoli (vidi README).
+// Jedna baza, više teretana. Nema Cloud Functions: sve upisuje aplikacija, a ova pravila su jedina zaštita.
+// Podrazumijevano je sve zabranjeno.
+//
+//   platformAdmins/{uid}        glavni admin; dodaje se samo ručno u Firebase konzoli (vidi README)
+//   users/{uid}                 osoba; homeGymId = teretana koju vidi kao član, staffGymId = gdje radi
+//   gymRequests/{uid}           prijava teretane, najviše jedna po računu
+//   gyms/{gymId}                teretana: podaci, izgled, paket i opcije
+//     state/counters            broj radnika i članova (za ograničenja paketa)
+//     staff | members | plans | payments | checkins
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // ---------- pomoćne funkcije ----------
+
     function signedIn() { return request.auth != null; }
-    function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
-    function role() {
-      return signedIn() && exists(userPath(request.auth.uid))
-        ? get(userPath(request.auth.uid)).data.role
-        : '';
-    }
-    function isAdmin() { return role() == 'admin'; }
-    function isStaff() { return role() in ['staff', 'admin']; }
-    function isSelf(uid) { return signedIn() && request.auth.uid == uid; }
+    function verified() { return signedIn() && request.auth.token.email_verified == true; }
+    function me() { return request.auth.uid; }
+    function isSelf(uid) { return signedIn() && me() == uid; }
     function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
 
-    // Radno vrijeme, adresa, kontakt. Vide svi prijavljeni, mijenja admin.
-    match /gym/{doc} {
-      allow read: if signedIn();
-      allow write: if isAdmin();
+    function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function gymPath(g) { return /databases/$(database)/documents/gyms/$(g); }
+    function staffPath(g, uid) { return /databases/$(database)/documents/gyms/$(g)/staff/$(uid); }
+    function memberPath(g, uid) { return /databases/$(database)/documents/gyms/$(g)/members/$(uid); }
+    function paymentPath(g, id) { return /databases/$(database)/documents/gyms/$(g)/payments/$(id); }
+    function countersPath(g) { return /databases/$(database)/documents/gyms/$(g)/state/counters; }
+    function blocked(uid) { return exists(/databases/$(database)/documents/blocked/$(uid)); }
+
+    function isPlatform() {
+      return verified() && exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid));
+    }
+    function gymActive(g) { return get(gymPath(g)).data.status == 'active'; }
+
+    // Radi u teretani [g], a teretana je odobrena i nije blokirana.
+    function worksAt(g) {
+      return verified() && exists(staffPath(g, me())) && gymActive(g);
+    }
+    function ownsGym(g) { return worksAt(g) && get(staffPath(g, me())).data.role == 'owner'; }
+    function canTakePayments(g) {
+      return worksAt(g) && (get(staffPath(g, me())).data.role == 'owner'
+        || get(staffPath(g, me())).data.canTakePayments == true);
+    }
+    function canEnterManually(g) {
+      return worksAt(g) && (get(staffPath(g, me())).data.role == 'owner'
+        || get(staffPath(g, me())).data.canEnterManually == true);
+    }
+    function myStaffGym() { return get(userPath(me())).data.staffGymId; }
+    function worksAnywhere() { return verified() && myStaffGym() != null && worksAt(myStaffGym()); }
+
+    // ---------- glavni admin ----------
+
+    match /platformAdmins/{uid} {
+      allow get: if isSelf(uid);
+      allow write: if false;
     }
 
-    // Vrste članarina i cijene. Vide svi prijavljeni, mijenja admin.
-    match /plans/{planId} {
+    // Paketi koje glavni admin uređuje. Vlasnik ih vidi u ekranu "Moj paket".
+    match /packages/{id} {
       allow read: if signedIn();
-      allow create, update: if isAdmin()
-        && request.resource.data.name is string
-        && request.resource.data.price is number
-        && request.resource.data.days is int
-        && request.resource.data.days > 0;
-      allow delete: if false; // umjesto brisanja: active = false
+      allow write: if isPlatform();
     }
 
-    // Brojač članskih brojeva: povećava se za 1, samo zajedno s pravljenjem vlastitog profila.
-    match /counters/members {
-      function withNewProfile() {
-        return signedIn()
-          && !exists(userPath(request.auth.uid))
-          && existsAfter(userPath(request.auth.uid));
-      }
-      allow read: if signedIn();
-      allow create: if withNewProfile()
-        && request.resource.data.keys().hasOnly(['next'])
-        && request.resource.data.next == 2;
-      allow update: if withNewProfile()
-        && changed().hasOnly(['next'])
-        && request.resource.data.next == resource.data.next + 1;
+    // Blokirani računi. Bez servera se prijava ne može obrisati, pa ovo sprečava ponovni pristup.
+    match /blocked/{uid} {
+      allow get: if isSelf(uid) || isPlatform() || worksAnywhere();
+      allow list, write: if isPlatform();
     }
+
+    // Historija radnji glavnog admina. Ne može se mijenjati ni brisati.
+    match /auditLog/{id} {
+      allow read: if isPlatform();
+      allow create: if isPlatform() && request.resource.data.by == me();
+      allow update, delete: if false;
+    }
+
+    // ---------- osobe ----------
 
     match /users/{uid} {
-      function nextAfter() {
-        return getAfter(/databases/$(database)/documents/counters/members).data.next;
-      }
-      function counterMoved() {
-        return exists(/databases/$(database)/documents/counters/members)
-          ? nextAfter() == get(/databases/$(database)/documents/counters/members).data.next + 1
-          : nextAfter() == 2;
-      }
+      // Radnik smije otvoriti jedan profil (lični kod ili e-mail), ali ne i listu svih ljudi.
+      allow get: if isSelf(uid) || isPlatform() || worksAnywhere();
+      allow list: if isPlatform();
 
-      allow read: if isSelf(uid) || isStaff();
-
-      // Novi profil: uvijek običan član, bez članarine.
+      // Novi profil nikad nema teretanu.
       allow create: if isSelf(uid)
-        && request.resource.data.keys().hasOnly(['name', 'nameLower', 'email', 'phone', 'photoUrl', 'role',
-             'memberNo', 'activeUntil', 'planName', 'mustChangePassword', 'createdAt'])
-        && request.resource.data.role == 'member'
-        && request.resource.data.activeUntil == null
-        && request.resource.data.planName == null
+        && !blocked(uid)
+        && request.resource.data.keys().hasOnly(['name', 'nameLower', 'email', 'phone', 'photoUrl',
+             'homeGymId', 'staffGymId', 'createdAt'])
+        && request.resource.data.homeGymId == null
+        && request.resource.data.staffGymId == null
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.name is string
-        && request.resource.data.name.size() <= 80
-        && counterMoved()
-        && request.resource.data.memberNo == nextAfter() - 1;
+        && request.resource.data.name.size() <= 80;
+
+      // Teretana se članu pojavi samo zajedno s upisanom važećom članarinom.
+      function joinsByPayment() {
+        let g = request.resource.data.homeGymId;
+        return changed().hasOnly(['homeGymId'])
+          && g is string
+          && canTakePayments(g)
+          && getAfter(memberPath(g, uid)).data.activeUntil > request.time;
+      }
+      function removedAsMember() {
+        let g = resource.data.homeGymId;
+        return changed().hasOnly(['homeGymId'])
+          && request.resource.data.homeGymId == null
+          && ownsGym(g)
+          && !existsAfter(memberPath(g, uid));
+      }
+      // Jedna osoba radi najviše u jednoj teretani.
+      function hired() {
+        let g = request.resource.data.staffGymId;
+        return changed().hasOnly(['staffGymId'])
+          && resource.data.staffGymId == null
+          && g is string
+          && ownsGym(g)
+          && existsAfter(staffPath(g, uid));
+      }
+      function removedAsStaff() {
+        let g = resource.data.staffGymId;
+        return changed().hasOnly(['staffGymId'])
+          && request.resource.data.staffGymId == null
+          && ownsGym(g)
+          && !existsAfter(staffPath(g, uid));
+      }
 
       allow update: if
-        // član: ime i telefon
-        (isSelf(uid) && changed().hasOnly(['name', 'nameLower', 'phone']))
-        // admin: uloga drugih korisnika
-        || (isAdmin() && !isSelf(uid) && changed().hasOnly(['role'])
-            && request.resource.data.role in ['admin', 'staff', 'member'])
-        // radnik/admin: članarina
-        || (isStaff() && changed().hasOnly(['activeUntil', 'planName', 'planId']));
+        (isSelf(uid) && changed().hasOnly(['name', 'nameLower', 'phone'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() <= 80)
+        || joinsByPayment()
+        || removedAsMember()
+        || hired()
+        || removedAsStaff()
+        || (isPlatform() && changed().hasOnly(['name', 'nameLower', 'phone', 'homeGymId', 'staffGymId']));
 
-      allow delete: if false;
+      allow delete: if isPlatform();
     }
 
-    // Uplate članarina: upisuje radnik pod svojim imenom, nakon toga se ne mogu mijenjati.
-    match /memberships/{id} {
-      allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
-      allow create: if isStaff() && request.resource.data.createdBy == request.auth.uid;
-      allow update, delete: if false;
+    // E-mail -> uid, da radnik nađe osobu po tačnom e-mailu bez pregledanja svih korisnika.
+    match /emailIndex/{email} {
+      allow get: if isPlatform() || worksAnywhere();
+      allow create: if signedIn()
+        && email == request.auth.token.email
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == me();
+      allow delete: if isPlatform();
     }
 
-    // Ulasci. Član vidi samo svoje.
-    match /checkins/{id} {
-      allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
-      allow create: if isStaff()
-        && request.resource.data.staffUid == request.auth.uid
-        && request.resource.data.result in ['allowed', 'repeat', 'denied'];
-      allow update, delete: if false;
-    }
-
-    // Ključ za QR: član pravi svoj, radnik ga čita radi provjere i bilježi iskorišten kod.
+    // Ključ za kod na ulazu: član pravi svoj, a čita ga samo osoblje teretane čiji je član.
     match /qrSecrets/{uid} {
-      allow read: if isSelf(uid) || isStaff();
+      function staffOfMember() {
+        return worksAnywhere() && exists(memberPath(myStaffGym(), uid));
+      }
+      allow get: if isSelf(uid) || staffOfMember();
       allow create, update: if isSelf(uid)
-        && request.auth.token.email_verified == true
+        && verified()
+        && !blocked(uid)
         && request.resource.data.keys().hasOnly(['secret', 'lastStep', 'issuedAt'])
         && request.resource.data.secret is string
         && request.resource.data.lastStep == 0;
-      allow update: if isStaff()
+      allow update: if staffOfMember()
         && changed().hasOnly(['lastStep'])
         && request.resource.data.lastStep > resource.data.lastStep;
+      allow delete: if isPlatform();
+    }
+
+    // ---------- prijava teretane ----------
+
+    // ID dokumenta je uid vlasnika, pa jedan račun ne može poslati stotinu prijava.
+    match /gymRequests/{uid} {
+      function validRequest() {
+        return request.resource.data.keys().hasOnly(['gymName', 'city', 'address', 'phone', 'companyId',
+                 'ownerName', 'ownerEmail', 'status', 'reason', 'createdAt'])
+          && request.resource.data.gymName is string
+          && request.resource.data.gymName.size() > 0
+          && request.resource.data.gymName.size() <= 60
+          && request.resource.data.ownerEmail == request.auth.token.email
+          && request.resource.data.status == 'pending'
+          && request.resource.data.reason == null;
+      }
+      allow get: if isSelf(uid) || isPlatform();
+      allow list: if isPlatform();
+      allow create: if isSelf(uid) && verified() && !blocked(uid) && validRequest();
+      // Ispravka dok čeka, ili ponovno slanje nakon odbijanja.
+      allow update: if (isSelf(uid) && verified() && !blocked(uid)
+            && resource.data.status in ['pending', 'rejected'] && validRequest())
+        || (isPlatform() && changed().hasOnly(['status', 'reason'])
+            && request.resource.data.status in ['pending', 'approved', 'rejected']);
+      allow delete: if isPlatform();
+    }
+
+    // ---------- teretane ----------
+
+    match /gyms/{gymId} {
+      function counters() { return get(countersPath(gymId)).data; }
+      function countersAfter() { return getAfter(countersPath(gymId)).data; }
+      function settings() { return get(gymPath(gymId)).data.settings; }
+      function within(count, limit) { return limit == -1 || count <= limit; }
+      function isMember() { return signedIn() && exists(memberPath(gymId, me())); }
+
+      // Niko osim glavnog admina ne vidi listu teretana.
+      allow get: if isPlatform()
+        || isMember()
+        || (verified() && exists(staffPath(gymId, me())));
+      allow list, create, delete: if isPlatform();
+
+      // Vlasnik mijenja svoje podatke, ali ne paket, opcije, reklame ni status.
+      allow update: if isPlatform()
+        || (ownsGym(gymId)
+          && changed().hasOnly(['name', 'city', 'address', 'phone', 'note', 'hours', 'brand', 'requestedPackage'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 60
+          && (!changed().hasAny(['brand']) || 'branding' in resource.data.settings.options)
+          && request.resource.data.requestedPackage in [null, 'free', 'basic', 'pro', 'full']);
+
+      // Brojači se mijenjaju za 1, i to samo zajedno sa stvarnim dodavanjem ili uklanjanjem osobe [last].
+      match /state/counters {
+        function last() { return request.resource.data.last; }
+        function workerAdded() {
+          return changed().hasOnly(['workers', 'last'])
+            && request.resource.data.workers == resource.data.workers + 1
+            && within(request.resource.data.workers, settings().maxWorkers)
+            && !exists(staffPath(gymId, last()))
+            && existsAfter(staffPath(gymId, last()));
+        }
+        function workerRemoved() {
+          return changed().hasOnly(['workers', 'last'])
+            && request.resource.data.workers == resource.data.workers - 1
+            && exists(staffPath(gymId, last()))
+            && !existsAfter(staffPath(gymId, last()));
+        }
+        function memberAdded() {
+          return changed().hasOnly(['members', 'nextMemberNo', 'last'])
+            && request.resource.data.members == resource.data.members + 1
+            && request.resource.data.nextMemberNo == resource.data.nextMemberNo + 1
+            && within(request.resource.data.members, settings().maxMembers)
+            && !exists(memberPath(gymId, last()))
+            && existsAfter(memberPath(gymId, last()));
+        }
+        function memberRemoved() {
+          return changed().hasOnly(['members', 'last'])
+            && request.resource.data.members == resource.data.members - 1
+            && exists(memberPath(gymId, last()))
+            && !existsAfter(memberPath(gymId, last()));
+        }
+        allow get: if worksAt(gymId) || isPlatform();
+        allow create, delete: if isPlatform();
+        allow update: if isPlatform()
+          || (ownsGym(gymId) && (workerAdded() || workerRemoved() || memberRemoved()))
+          || (canTakePayments(gymId) && memberAdded());
+      }
+
+      match /staff/{uid} {
+        allow get: if isSelf(uid) || worksAt(gymId) || isPlatform();
+        allow list: if worksAt(gymId) || isPlatform();
+        allow create: if isPlatform()
+          || (ownsGym(gymId)
+            && request.resource.data.keys().hasOnly(['role', 'name', 'email', 'canTakePayments',
+                 'canEnterManually', 'addedAt'])
+            && request.resource.data.role == 'worker'
+            && countersAfter().workers == counters().workers + 1
+            && countersAfter().last == uid
+            && getAfter(userPath(uid)).data.staffGymId == gymId);
+        allow update: if isPlatform()
+          || (ownsGym(gymId) && resource.data.role == 'worker'
+            && changed().hasOnly(['canTakePayments', 'canEnterManually']));
+        allow delete: if isPlatform()
+          || (ownsGym(gymId) && resource.data.role == 'worker'
+            && countersAfter().workers == counters().workers - 1
+            && countersAfter().last == uid
+            && getAfter(userPath(uid)).data.staffGymId == null);
+      }
+
+      match /members/{uid} {
+        // Članarina vrijedi samo uz novu uplatu upisanu u istom koraku.
+        function paidNow() {
+          let id = request.resource.data.lastPaymentId;
+          return id is string
+            && !exists(paymentPath(gymId, id))
+            && getAfter(paymentPath(gymId, id)).data.uid == uid
+            && getAfter(paymentPath(gymId, id)).data.to == request.resource.data.activeUntil;
+        }
+        allow get: if isSelf(uid) || worksAt(gymId) || isPlatform();
+        allow list: if worksAt(gymId) || isPlatform();
+        allow create: if canTakePayments(gymId)
+          && request.resource.data.keys().hasOnly(['name', 'nameLower', 'email', 'phone', 'memberNo',
+               'activeUntil', 'planId', 'planName', 'lastPaymentId', 'joinedAt'])
+          && request.resource.data.email == get(userPath(uid)).data.email
+          && request.resource.data.memberNo == counters().nextMemberNo
+          && countersAfter().members == counters().members + 1
+          && countersAfter().last == uid
+          && !blocked(uid)
+          && paidNow();
+        allow update: if
+          (canTakePayments(gymId)
+            && changed().hasOnly(['activeUntil', 'planId', 'planName', 'lastPaymentId'])
+            && paidNow())
+          || (isSelf(uid) && changed().hasOnly(['name', 'nameLower', 'phone'])
+            && request.resource.data.name is string
+            && request.resource.data.name.size() <= 80);
+        allow delete: if isPlatform()
+          || (ownsGym(gymId)
+            && countersAfter().members == counters().members - 1
+            && countersAfter().last == uid);
+      }
+
+      match /plans/{planId} {
+        allow read: if isMember() || worksAt(gymId) || isPlatform();
+        allow create, update: if ownsGym(gymId)
+          && request.resource.data.name is string
+          && request.resource.data.price is number
+          && request.resource.data.price >= 0
+          && request.resource.data.days is int
+          && request.resource.data.days > 0;
+        allow delete: if isPlatform(); // vlasnik umjesto brisanja: active = false
+      }
+
+      // Uplate se nakon upisa ne mogu mijenjati.
+      match /payments/{id} {
+        allow read: if worksAt(gymId) || isPlatform()
+          || (signedIn() && resource.data.uid == me());
+        allow create: if canTakePayments(gymId)
+          && request.resource.data.createdBy == me()
+          && request.resource.data.uid is string
+          && request.resource.data.price is number
+          && request.resource.data.price >= 0
+          && request.resource.data.days is int
+          && request.resource.data.days > 0
+          && request.resource.data.method in ['cash', 'card']
+          && getAfter(memberPath(gymId, request.resource.data.uid)).data.lastPaymentId == id;
+        allow update: if false;
+        allow delete: if isPlatform();
+      }
+
+      match /checkins/{id} {
+        allow read: if worksAt(gymId) || isPlatform()
+          || (signedIn() && resource.data.uid == me());
+        allow create: if worksAt(gymId)
+          && request.resource.data.staffUid == me()
+          && request.resource.data.result in ['allowed', 'repeat', 'denied']
+          && request.resource.data.manual is bool
+          && (request.resource.data.manual == false || canEnterManually(gymId))
+          && (request.resource.data.result == 'denied'
+            || (exists(memberPath(gymId, request.resource.data.uid)) && !blocked(request.resource.data.uid)));
+        allow update: if false;
+        allow delete: if isPlatform();
+      }
     }
   }
 }
