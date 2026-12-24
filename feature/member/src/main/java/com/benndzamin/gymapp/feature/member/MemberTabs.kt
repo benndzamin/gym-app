@@ -179,8 +179,8 @@ internal fun HistoryTab(vm: MemberViewModel, modifier: Modifier) {
 
 @Composable
 internal fun GymTab(vm: MemberViewModel, modifier: Modifier) {
-    val info by vm.gymInfo.collectAsStateWithLifecycle()
-    val gym = info ?: return LoadingBox(modifier)
+    val current by vm.gym.collectAsStateWithLifecycle()
+    val gym = current?.info ?: return LoadingBox(modifier)
     val context = LocalContext.current
     val status = gym.openStatus()
     val todayIdx = todayIndex()
@@ -276,7 +276,7 @@ internal fun ProfileTab(
                 Text(p.name, style = MaterialTheme.typography.titleLarge)
                 Text(
                     listOfNotNull(
-                        p.createdAt?.let { "Član od ${Fmt.date(it)}" },
+                        p.joinedAt?.let { "Član od ${Fmt.date(it)}" },
                         p.memberNo?.let { "ID #%05d".format(it) },
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,

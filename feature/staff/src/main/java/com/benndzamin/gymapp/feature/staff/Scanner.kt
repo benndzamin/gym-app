@@ -66,6 +66,7 @@ import com.benndzamin.gymapp.core.designsystem.component.StatusPill
 import com.benndzamin.gymapp.core.designsystem.component.Tone
 import com.benndzamin.gymapp.core.designsystem.theme.GymColors
 import com.benndzamin.gymapp.core.designsystem.theme.SpaceGrotesk
+import com.benndzamin.gymapp.core.domain.GymOption
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -77,7 +78,10 @@ internal fun ScannerTab(
     modifier: Modifier,
     onManualEntry: () -> Unit,
     onExtend: (String) -> Unit,
+    onAddMember: (String) -> Unit,
 ) {
+    val me by vm.me.collectAsStateWithLifecycle()
+    val gym by vm.currentGym.collectAsStateWithLifecycle()
     val scan by vm.scan.collectAsStateWithLifecycle()
     val present by vm.present.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -89,8 +93,8 @@ internal fun ScannerTab(
 
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
-            ScreenHeader("Skener ulaza", eyebrow = "Recepcija") {
-                StatusPill("${present?.size ?: 0} unutra", Tone.Ok)
+            ScreenHeader("Skener ulaza", eyebrow = gym?.info?.name) {
+                if (gym?.settings?.has(GymOption.INSIDE_NOW) == true) StatusPill("${present?.size ?: 0} unutra", Tone.Ok)
             }
             Box(
                 Modifier
@@ -101,7 +105,7 @@ internal fun ScannerTab(
                 contentAlignment = Alignment.Center,
             ) {
                 if (hasPermission) {
-                    QrCamera(onCode = vm::onScanned, modifier = Modifier.fillMaxSize())
+                    CodeCamera(onCode = vm::onScanned, modifier = Modifier.fillMaxSize())
                     Box(
                         Modifier
                             .size(220.dp)
@@ -118,14 +122,14 @@ internal fun ScannerTab(
             }
             Spacer(Modifier.height(16.dp))
             Text(
-                "Usmjeri kameru na QR kod člana.",
+                "Usmjeri kameru na kod člana.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(16.dp))
-            GymOutlinedButton("Ručni unos / pretraga člana", onClick = onManualEntry, icon = GymIcons.Search)
+            GymOutlinedButton("Pretraži članove", onClick = onManualEntry, icon = GymIcons.Search)
         }
 
         val s = scan
@@ -137,13 +141,18 @@ internal fun ScannerTab(
                     vm.resetScan()
                     onExtend(uid)
                 },
+                onAddMember = { uid ->
+                    vm.resetScan()
+                    onAddMember(uid)
+                },
+                canTakePayments = me?.canTakePayments == true,
             )
         }
     }
 }
 
 @Composable
-private fun QrCamera(onCode: (String) -> Unit, modifier: Modifier) {
+internal fun CodeCamera(onCode: (String) -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnCode by rememberUpdatedState(onCode)
@@ -152,7 +161,7 @@ private fun QrCamera(onCode: (String) -> Unit, modifier: Modifier) {
     DisposableEffect(lifecycleOwner) {
         val executor = ContextCompat.getMainExecutor(context)
         val scanner = BarcodeScanning.getClient(
-            BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build(),
+            BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE, Barcode.FORMAT_CODE_128).build(),
         )
         controller.setImageAnalysisAnalyzer(
             executor,
@@ -180,13 +189,19 @@ private fun QrCamera(onCode: (String) -> Unit, modifier: Modifier) {
 
 /** Cijeli ekran u boji rezultata, da radnik ne mora čitati sitan tekst. */
 @Composable
-private fun ScanResultOverlay(result: CheckInResult, onNext: () -> Unit, onExtend: (String) -> Unit) {
+private fun ScanResultOverlay(
+    result: CheckInResult,
+    onNext: () -> Unit,
+    onExtend: (String) -> Unit,
+    onAddMember: (String) -> Unit,
+    canTakePayments: Boolean,
+) {
     val haptics = LocalHapticFeedback.current
     val (bg, fg, title) = when (result.status) {
-        CheckInStatus.ALLOWED -> Triple(GymColors.Lime, GymColors.OnLime, "ULAZ DOZVOLJEN")
-        CheckInStatus.REPEAT -> Triple(GymColors.WarningContainer, GymColors.OnWarningContainer, "UPOZORENJE")
-        CheckInStatus.PENDING -> Triple(GymColors.WarningContainer, GymColors.OnWarningContainer, "PROVJERA NA ČEKANJU")
-        CheckInStatus.DENIED -> Triple(GymColors.ErrorContainer, GymColors.Error, "ULAZ ODBIJEN")
+        CheckInStatus.ALLOWED -> Triple(GymColors.Lime, GymColors.OnLime, "Ulaz dozvoljen")
+        CheckInStatus.REPEAT -> Triple(GymColors.WarningContainer, GymColors.OnWarningContainer, "Ponovni ulaz")
+        CheckInStatus.PENDING -> Triple(GymColors.WarningContainer, GymColors.OnWarningContainer, "Nema interneta")
+        CheckInStatus.DENIED -> Triple(GymColors.ErrorContainer, GymColors.Error, "Ulaz odbijen")
     }
 
     LaunchedEffect(result) {
@@ -256,7 +271,12 @@ private fun ScanResultOverlay(result: CheckInResult, onNext: () -> Unit, onExten
         }
         Spacer(Modifier.height(32.dp))
         val member = result.member
-        if (result.status == CheckInStatus.DENIED && member != null) {
+        val newPerson = result.newPersonUid
+        if (canTakePayments && newPerson != null) {
+            GymButton("Dodaj člana", onClick = { onAddMember(newPerson) })
+            Spacer(Modifier.height(10.dp))
+        }
+        if (canTakePayments && result.status == CheckInStatus.DENIED && member != null) {
             GymButton("Produži članarinu", onClick = { onExtend(member.uid) })
             Spacer(Modifier.height(10.dp))
         }

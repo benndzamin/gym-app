@@ -20,8 +20,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -36,6 +36,7 @@ import com.benndzamin.gymapp.core.data.repo.CheckInRepository
 import com.benndzamin.gymapp.core.designsystem.Fmt
 import com.benndzamin.gymapp.core.designsystem.component.Avatar
 import com.benndzamin.gymapp.core.designsystem.component.EmptyState
+import com.benndzamin.gymapp.core.designsystem.component.GymButton
 import com.benndzamin.gymapp.core.designsystem.component.GymIcon
 import com.benndzamin.gymapp.core.designsystem.component.GymIcons
 import com.benndzamin.gymapp.core.designsystem.component.GymNavBar
@@ -47,14 +48,15 @@ import com.benndzamin.gymapp.core.designsystem.component.StatTile
 import com.benndzamin.gymapp.core.designsystem.component.StatusPill
 import com.benndzamin.gymapp.core.designsystem.component.Tone
 import com.benndzamin.gymapp.core.designsystem.theme.GymColors
+import com.benndzamin.gymapp.core.domain.GymOption
 import kotlinx.coroutines.delay
 
-private val tabs = listOf(
-    NavItem("Skener", GymIcons.Scanner),
-    NavItem("Članovi", GymIcons.Group),
-    NavItem("Unutra", GymIcons.Inside),
-    NavItem("Danas", GymIcons.Today),
-)
+private enum class Tab(val item: NavItem) {
+    SCANNER(NavItem("Skener", GymIcons.Scanner)),
+    MEMBERS(NavItem("Članovi", GymIcons.Group)),
+    INSIDE(NavItem("Unutra", GymIcons.Inside)),
+    TODAY(NavItem("Danas", GymIcons.Today)),
+}
 
 private val listPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
 
@@ -68,24 +70,36 @@ fun StaffHome(
     onBack: (() -> Unit)? = null,
     vm: StaffViewModel = hiltViewModel(),
 ) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableStateOf(Tab.SCANNER) }
     val selected by vm.selected.collectAsStateWithLifecycle()
+    val newMember by vm.newMember.collectAsStateWithLifecycle()
+    val gym by vm.currentGym.collectAsStateWithLifecycle()
+    val tabs = Tab.entries.filter { it != Tab.INSIDE || gym?.settings?.has(GymOption.INSIDE_NOW) == true }
+    if (tab !in tabs) tab = Tab.SCANNER
     val scan by vm.scan.collectAsStateWithLifecycle()
     // Ručni ulaz iz liste članova: rezultat se prikazuje na skeneru.
-    LaunchedEffect(scan) { if (scan != ScanUi.Idle) tab = 0 }
+    LaunchedEffect(scan) { if (scan != ScanUi.Idle) tab = Tab.SCANNER }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = { GymNavBar(tabs, tab) { tab = it } },
+        bottomBar = { GymNavBar(tabs.map { it.item }, tabs.indexOf(tab)) { tab = tabs[it] } },
     ) { inner ->
         val modifier = Modifier.padding(inner)
         when (tab) {
-            0 -> ScannerTab(vm, modifier, onManualEntry = { tab = 1 }, onExtend = { uid -> vm.select(uid) })
-            1 -> MembersTab(vm, modifier, onSignedOut, onBack)
-            2 -> InsideTab(vm, modifier)
-            else -> TodayTab(vm, modifier)
+            Tab.SCANNER -> ScannerTab(
+                vm = vm,
+                modifier = modifier,
+                onManualEntry = { tab = Tab.MEMBERS },
+                onExtend = { uid -> vm.select(uid) },
+                onAddMember = { uid -> vm.findByUid(uid) },
+            )
+            Tab.MEMBERS -> MembersTab(vm, modifier, onSignedOut, onBack)
+            Tab.INSIDE -> InsideTab(vm, modifier)
+            Tab.TODAY -> TodayTab(vm, modifier)
         }
     }
+
+    if (newMember.open) NewMemberSheet(vm)
 
     selected?.let { member ->
         MemberSheet(
@@ -98,6 +112,7 @@ fun StaffHome(
 
 @Composable
 private fun MembersTab(vm: StaffViewModel, modifier: Modifier, onSignedOut: () -> Unit, onBack: (() -> Unit)?) {
+    val me by vm.me.collectAsStateWithLifecycle()
     val list by vm.memberList.collectAsStateWithLifecycle()
     val query by vm.searchQuery.collectAsStateWithLifecycle()
     val now = System.currentTimeMillis()
@@ -111,7 +126,11 @@ private fun MembersTab(vm: StaffViewModel, modifier: Modifier, onSignedOut: () -
                     IconButton(onClick = { vm.signOut(onSignedOut) }) { GymIcon(GymIcons.Logout, "Odjavi se") }
                 }
             }
-            GymTextField(query, vm::setQuery, "Ime, e-mail, telefon ili ID")
+            if (me?.canTakePayments == true) {
+                GymButton("Dodaj člana", onClick = vm::startNewMember)
+                Spacer(Modifier.height(12.dp))
+            }
+            GymTextField(query, vm::setQuery, "Ime, telefon ili broj člana")
             Spacer(Modifier.height(12.dp))
         }
         val l = list

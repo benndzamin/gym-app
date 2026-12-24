@@ -9,7 +9,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -20,14 +20,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.benndzamin.gymapp.core.designsystem.component.GymIcons
 import com.benndzamin.gymapp.core.designsystem.component.GymNavBar
 import com.benndzamin.gymapp.core.designsystem.component.NavItem
+import com.benndzamin.gymapp.core.domain.GymOption
 
-private val tabs = listOf(
-    NavItem("QR", GymIcons.Qr),
-    NavItem("Članarina", GymIcons.Card),
-    NavItem("Ulasci", GymIcons.History),
-    NavItem("Teretana", GymIcons.Gym),
-    NavItem("Profil", GymIcons.Person),
-)
+private enum class Tab(val item: NavItem) {
+    ENTRY(NavItem("Ulaz", GymIcons.Qr)),
+    MEMBERSHIP(NavItem("Članarina", GymIcons.Card)),
+    HISTORY(NavItem("Ulasci", GymIcons.History)),
+    GYM(NavItem("Teretana", GymIcons.Gym)),
+    PROFILE(NavItem("Profil", GymIcons.Person)),
+}
 
 internal val screenPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
 
@@ -42,8 +43,12 @@ fun MemberHome(
     onSignedOut: () -> Unit,
     vm: MemberViewModel = hiltViewModel(),
 ) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableStateOf(Tab.ENTRY) }
     val snackbar = remember { SnackbarHostState() }
+    val gym by vm.gym.collectAsStateWithLifecycle()
+    val tabs = Tab.entries.filter { it != Tab.HISTORY || gym?.settings?.has(GymOption.ENTRY_HISTORY) == true }
+    // Opcija se može isključiti dok je kartica otvorena.
+    if (tab !in tabs) tab = Tab.ENTRY
     val message by vm.message.collectAsStateWithLifecycle()
     LaunchedEffect(message) {
         message?.let {
@@ -55,15 +60,15 @@ fun MemberHome(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = { GymNavBar(tabs, tab) { tab = it } },
+        bottomBar = { GymNavBar(tabs.map { it.item }, tabs.indexOf(tab)) { tab = tabs[it] } },
     ) { inner ->
         val modifier = Modifier.padding(inner)
         when (tab) {
-            0 -> QrTab(vm, modifier, onOpenGym = { tab = 3 })
-            1 -> MembershipTab(vm, modifier)
-            2 -> HistoryTab(vm, modifier)
-            3 -> GymTab(vm, modifier)
-            else -> ProfileTab(
+            Tab.ENTRY -> QrTab(vm, modifier, onOpenGym = { tab = Tab.GYM })
+            Tab.MEMBERSHIP -> MembershipTab(vm, modifier)
+            Tab.HISTORY -> HistoryTab(vm, modifier)
+            Tab.GYM -> GymTab(vm, modifier)
+            Tab.PROFILE -> ProfileTab(
                 vm = vm,
                 modifier = modifier,
                 versionName = versionName,

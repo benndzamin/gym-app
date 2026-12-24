@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -47,17 +46,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.benndzamin.gymapp.core.data.model.CheckInStatus
 import com.benndzamin.gymapp.core.data.model.GymInfo
 import com.benndzamin.gymapp.core.data.model.Plan
-import com.benndzamin.gymapp.core.data.model.Role
 import com.benndzamin.gymapp.core.data.repo.CheckInRepository
 import com.benndzamin.gymapp.core.designsystem.Fmt
-import com.benndzamin.gymapp.core.designsystem.component.Avatar
 import com.benndzamin.gymapp.core.designsystem.component.EmptyState
 import com.benndzamin.gymapp.core.designsystem.component.GymButton
 import com.benndzamin.gymapp.core.designsystem.component.GymCard
 import com.benndzamin.gymapp.core.designsystem.component.GymIcons
 import com.benndzamin.gymapp.core.designsystem.component.GymTextField
 import com.benndzamin.gymapp.core.designsystem.component.LoadingBox
-import com.benndzamin.gymapp.core.designsystem.component.MessageBanner
 import com.benndzamin.gymapp.core.designsystem.component.ScreenHeader
 import com.benndzamin.gymapp.core.designsystem.component.SectionLabel
 import com.benndzamin.gymapp.core.designsystem.component.StatTile
@@ -69,61 +65,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-
-// ---------------- Radnici ----------------
-
-@Composable
-internal fun WorkersTab(vm: AdminViewModel, modifier: Modifier) {
-    val staff by vm.staff.collectAsStateWithLifecycle()
-    val busy by vm.busy.collectAsStateWithLifecycle()
-    var email by rememberSaveable { mutableStateOf("") }
-
-    LazyColumn(modifier.fillMaxSize(), contentPadding = adminPadding) {
-        item {
-            ScreenHeader("Radnici")
-            MessageBanner(
-                "Radnik može skenirati ulaz, tražiti članove i produžavati članarine. Cijene i radnike mijenja samo administrator.",
-                Tone.Neutral,
-            )
-            SectionLabel("Dodaj radnika")
-            Text(
-                "Radnik se prvo registruje u aplikaciji. Zatim ovdje upiši njegov e-mail.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            GymTextField(email, { email = it }, "E-mail radnika", keyboardType = KeyboardType.Email)
-            Spacer(Modifier.height(8.dp))
-            GymButton("Postavi kao radnika", onClick = {
-                vm.addStaff(email)
-                email = ""
-            }, enabled = email.contains("@"), loading = busy)
-            SectionLabel("Tim")
-        }
-        val list = staff
-        when {
-            list == null -> item { LoadingBox(Modifier.height(160.dp)) }
-            list.isEmpty() -> item { EmptyState(GymIcons.Badge, "Još nema radnika.") }
-            else -> items(list, key = { it.uid }) { w ->
-                GymCard(contentPadding = PaddingValues(14.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(w.name, highlight = w.role == Role.ADMIN)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(w.name, style = MaterialTheme.typography.titleSmall)
-                            Text(w.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (w.role == Role.ADMIN) {
-                            StatusPill("Admin", Tone.Ok)
-                        } else {
-                            TextButton(onClick = { vm.setRole(w, Role.MEMBER) }) { Text("Ukloni", color = GymColors.Error) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 // ---------------- Vrste članarina ----------------
 
@@ -313,8 +254,8 @@ internal fun StatsTab(vm: AdminViewModel, modifier: Modifier) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GymInfoEditor(vm: AdminViewModel, onClose: () -> Unit) {
-    val current by vm.gymInfo.collectAsStateWithLifecycle()
-    val info = current ?: GymInfo()
+    val current by vm.currentGym.collectAsStateWithLifecycle()
+    val info = current?.info ?: GymInfo()
     var name by remember(info) { mutableStateOf(info.name) }
     var address by remember(info) { mutableStateOf(info.address) }
     var city by remember(info) { mutableStateOf(info.city) }

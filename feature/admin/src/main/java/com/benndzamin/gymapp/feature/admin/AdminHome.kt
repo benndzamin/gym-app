@@ -27,7 +27,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,10 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.benndzamin.gymapp.core.data.model.CheckInStatus
-import com.benndzamin.gymapp.core.data.model.UserProfile
+import com.benndzamin.gymapp.core.data.model.Member
 import com.benndzamin.gymapp.core.data.repo.CheckInRepository
 import com.benndzamin.gymapp.core.designsystem.Fmt
 import com.benndzamin.gymapp.core.designsystem.component.Avatar
+import com.benndzamin.gymapp.core.designsystem.component.ConfirmDialog
 import com.benndzamin.gymapp.core.designsystem.component.EmptyState
 import com.benndzamin.gymapp.core.designsystem.component.GymButton
 import com.benndzamin.gymapp.core.designsystem.component.GymCard
@@ -51,7 +51,6 @@ import com.benndzamin.gymapp.core.designsystem.component.GymNavBar
 import com.benndzamin.gymapp.core.designsystem.component.GymOutlinedButton
 import com.benndzamin.gymapp.core.designsystem.component.GymTextField
 import com.benndzamin.gymapp.core.designsystem.component.LoadingBox
-import com.benndzamin.gymapp.core.designsystem.component.MessageBanner
 import com.benndzamin.gymapp.core.designsystem.component.NavItem
 import com.benndzamin.gymapp.core.designsystem.component.ScreenHeader
 import com.benndzamin.gymapp.core.designsystem.component.SectionLabel
@@ -59,17 +58,18 @@ import com.benndzamin.gymapp.core.designsystem.component.StatTile
 import com.benndzamin.gymapp.core.designsystem.component.StatusPill
 import com.benndzamin.gymapp.core.designsystem.component.Tone
 import com.benndzamin.gymapp.core.designsystem.theme.GymColors
+import com.benndzamin.gymapp.core.domain.GymOption
 import com.benndzamin.gymapp.feature.staff.MemberSheet
 import com.benndzamin.gymapp.feature.staff.PresentRow
 import com.benndzamin.gymapp.feature.staff.StaffViewModel
 
-private val tabs = listOf(
-    NavItem("Pregled", GymIcons.Dashboard),
-    NavItem("Članovi", GymIcons.Group),
-    NavItem("Radnici", GymIcons.Badge),
-    NavItem("Članarine", GymIcons.Sell),
-    NavItem("Statistika", GymIcons.Chart),
-)
+private enum class Tab(val item: NavItem) {
+    OVERVIEW(NavItem("Pregled", GymIcons.Dashboard)),
+    MEMBERS(NavItem("Članovi", GymIcons.Group)),
+    WORKERS(NavItem("Radnici", GymIcons.Badge)),
+    PLANS(NavItem("Članarine", GymIcons.Sell)),
+    STATS(NavItem("Statistika", GymIcons.Chart)),
+}
 
 internal val adminPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
 private const val DAY_MS = 24L * 60 * 60 * 1000
@@ -82,10 +82,14 @@ fun AdminHome(
     vm: AdminViewModel = hiltViewModel(),
     staffVm: StaffViewModel = hiltViewModel(),
 ) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableStateOf(Tab.OVERVIEW) }
+    var showPackage by rememberSaveable { mutableStateOf(false) }
     var editGym by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val message by vm.message.collectAsStateWithLifecycle()
+    val gym by vm.currentGym.collectAsStateWithLifecycle()
+    val tabs = Tab.entries.filter { it != Tab.STATS || gym?.settings?.has(GymOption.STATISTICS) == true }
+    if (tab !in tabs) tab = Tab.OVERVIEW
     val selected by staffVm.selected.collectAsStateWithLifecycle()
 
     LaunchedEffect(message) {
@@ -98,24 +102,29 @@ fun AdminHome(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = { GymNavBar(tabs, tab) { tab = it } },
+        bottomBar = { GymNavBar(tabs.map { it.item }, tabs.indexOf(tab)) { tab = tabs[it] } },
     ) { inner ->
         val modifier = Modifier.padding(inner)
         when (tab) {
-            0 -> OverviewTab(
+            Tab.OVERVIEW -> OverviewTab(
                 vm = vm,
                 modifier = modifier,
                 onOpenReception = onOpenReception,
                 onEditGym = { editGym = true },
-                onShowExpiring = { tab = 1 },
+                onOpenPackage = { showPackage = true },
+                onShowExpiring = { tab = Tab.MEMBERS },
                 onChangePassword = onChangePassword,
                 onSignOut = { vm.signOut(onSignedOut) },
             )
-            1 -> AdminMembersTab(vm, modifier, onOpen = { staffVm.select(it.uid) })
-            2 -> WorkersTab(vm, modifier)
-            3 -> PlansTab(vm, modifier)
-            else -> StatsTab(vm, modifier)
+            Tab.MEMBERS -> AdminMembersTab(vm, modifier, onOpen = { staffVm.select(it.uid) })
+            Tab.WORKERS -> WorkersTab(vm, modifier)
+            Tab.PLANS -> PlansTab(vm, modifier)
+            Tab.STATS -> StatsTab(vm, modifier)
         }
+    }
+
+    if (showPackage) {
+        PackageSheet(vm, onClose = { showPackage = false })
     }
 
     if (editGym) {
@@ -124,8 +133,23 @@ fun AdminHome(
 
     selected?.let { member ->
         MemberSheet(vm = staffVm, member = member, onDismiss = { staffVm.select(null) }) {
-            SectionLabel("Lozinka · na zahtjev člana")
+            var confirmRemove by rememberSaveable(member.uid) { mutableStateOf(false) }
+            SectionLabel("Račun člana")
             GymOutlinedButton("Pošalji link za novu lozinku", onClick = { vm.sendResetLink(member) }, icon = GymIcons.Mail)
+            Spacer(Modifier.height(8.dp))
+            GymOutlinedButton("Ukloni iz teretane", onClick = { confirmRemove = true }, icon = GymIcons.Close)
+            if (confirmRemove) {
+                ConfirmDialog(
+                    title = "Ukloniti člana ${member.name}?",
+                    text = "Gubi članarinu i više ne vidi ovu teretanu. Uplate i ulazi ostaju u evidenciji.",
+                    action = "Ukloni",
+                    onConfirm = {
+                        vm.removeMember(member)
+                        staffVm.select(null)
+                    },
+                    onDismiss = { confirmRemove = false },
+                )
+            }
         }
     }
 }
@@ -136,10 +160,13 @@ private fun OverviewTab(
     modifier: Modifier,
     onOpenReception: () -> Unit,
     onEditGym: () -> Unit,
+    onOpenPackage: () -> Unit,
     onShowExpiring: () -> Unit,
     onChangePassword: () -> Unit,
     onSignOut: () -> Unit,
 ) {
+    val gym by vm.currentGym.collectAsStateWithLifecycle()
+    val showInside = gym?.settings?.has(GymOption.INSIDE_NOW) == true
     val present by vm.present.collectAsStateWithLifecycle()
     val members by vm.memberList.collectAsStateWithLifecycle()
     val last30 by vm.last30Days.collectAsStateWithLifecycle()
@@ -151,26 +178,28 @@ private fun OverviewTab(
     val deniedToday = today.count { it.status == CheckInStatus.DENIED }
     val active = members.orEmpty().count { it.isActive(now) }
     val expiring = members.orEmpty().count { it.isActive(now) && it.activeUntil!! - now < 7 * DAY_MS }
-    val newThisMonth = members.orEmpty().count { (it.createdAt ?: 0) >= now - 30 * DAY_MS }
+    val newThisMonth = members.orEmpty().count { (it.joinedAt ?: 0) >= now - 30 * DAY_MS }
     val income = payments.orEmpty().sumOf { it.price }
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = adminPadding) {
         item {
-            ScreenHeader("Pregled", eyebrow = Fmt.today()) {
+            ScreenHeader(gym?.info?.name ?: "Pregled", eyebrow = Fmt.today()) {
                 IconButton(onClick = onSignOut) { GymIcon(GymIcons.Logout, "Odjavi se") }
             }
-            GymCard(containerColor = GymColors.LimeContainer, borderColor = GymColors.Lime, onClick = { showPresent = true }) {
-                Column {
-                    Text("${present?.size ?: 0}", style = MaterialTheme.typography.displayMedium, color = GymColors.Lime)
-                    Text("trenutno u teretani", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Skenirani u zadnjih 90 min · pogledaj ko je tu",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnLimeContainer,
-                    )
+            if (showInside) {
+                GymCard(containerColor = GymColors.LimeContainer, borderColor = GymColors.Lime, onClick = { showPresent = true }) {
+                    Column {
+                        Text("${present?.size ?: 0}", style = MaterialTheme.typography.displayMedium, color = GymColors.Lime)
+                        Text("trenutno u teretani", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Skenirani u zadnjih 90 min · pogledaj ko je tu",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GymColors.OnLimeContainer,
+                        )
+                    }
                 }
+                Spacer(Modifier.height(10.dp))
             }
-            Spacer(Modifier.height(10.dp))
             GymButton("Otvori recepciju (skener)", onClick = onOpenReception)
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -190,6 +219,8 @@ private fun OverviewTab(
             }
             SectionLabel("Teretana")
             GymOutlinedButton("Radno vrijeme, adresa i kontakt", onClick = onEditGym, icon = GymIcons.Schedule)
+            Spacer(Modifier.height(8.dp))
+            GymOutlinedButton("Moj paket: ${gym?.pkg?.label.orEmpty()}", onClick = onOpenPackage, icon = GymIcons.Sell)
             Spacer(Modifier.height(8.dp))
             GymOutlinedButton("Promijeni lozinku", onClick = onChangePassword, icon = GymIcons.Lock)
             SectionLabel("Zadnja aktivnost")
@@ -239,10 +270,10 @@ private fun OverviewTab(
     }
 }
 
-private enum class MemberFilter(val label: String) { ALL("Svi"), ACTIVE("Aktivni"), EXPIRING("Ističu"), EXPIRED("Istekli"), NEW("Bez uplate") }
+private enum class MemberFilter(val label: String) { ALL("Svi"), ACTIVE("Aktivni"), EXPIRING("Ističu"), EXPIRED("Istekli") }
 
 @Composable
-private fun AdminMembersTab(vm: AdminViewModel, modifier: Modifier, onOpen: (UserProfile) -> Unit) {
+private fun AdminMembersTab(vm: AdminViewModel, modifier: Modifier, onOpen: (Member) -> Unit) {
     val members by vm.memberList.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(MemberFilter.ALL) }
@@ -255,7 +286,6 @@ private fun AdminMembersTab(vm: AdminViewModel, modifier: Modifier, onOpen: (Use
                 MemberFilter.ACTIVE -> m.isActive(now)
                 MemberFilter.EXPIRING -> m.isActive(now) && m.activeUntil!! - now < 7 * DAY_MS
                 MemberFilter.EXPIRED -> m.activeUntil != null && !m.isActive(now)
-                MemberFilter.NEW -> m.activeUntil == null
             }
     }
 

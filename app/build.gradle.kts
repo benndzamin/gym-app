@@ -23,8 +23,8 @@ android {
         applicationId = "com.benndzamin.gymapp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 5
+        versionName = "0.4.1"
     }
 
     buildTypes {
@@ -41,6 +41,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -54,6 +59,7 @@ dependencies {
     implementation(project(":feature:member"))
     implementation(project(":feature:staff"))
     implementation(project(":feature:admin"))
+    implementation(project(":feature:platform"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
@@ -75,4 +81,7 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.appcheck.playintegrity)
     debugImplementation(libs.firebase.appcheck.debug)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }

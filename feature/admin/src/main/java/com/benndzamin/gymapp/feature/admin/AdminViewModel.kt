@@ -3,56 +3,55 @@ package com.benndzamin.gymapp.feature.admin
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.benndzamin.gymapp.core.data.model.CheckIn
+import com.benndzamin.gymapp.core.data.model.Gym
 import com.benndzamin.gymapp.core.data.model.GymInfo
+import com.benndzamin.gymapp.core.data.model.Member
 import com.benndzamin.gymapp.core.data.model.Membership
 import com.benndzamin.gymapp.core.data.model.Plan
-import com.benndzamin.gymapp.core.data.model.Role
-import com.benndzamin.gymapp.core.data.model.UserProfile
-import com.benndzamin.gymapp.core.data.repo.AdminRepository
+import com.benndzamin.gymapp.core.data.model.StaffMember
 import com.benndzamin.gymapp.core.data.repo.AuthRepository
 import com.benndzamin.gymapp.core.data.repo.CheckInRepository
 import com.benndzamin.gymapp.core.data.repo.GymRepository
 import com.benndzamin.gymapp.core.data.repo.MemberRepository
+import com.benndzamin.gymapp.core.data.repo.StaffRepository
 import com.benndzamin.gymapp.core.data.util.userMessage
+import com.benndzamin.gymapp.core.domain.GymPackage
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.LocalDate
+import java.time.ZoneId
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.LocalDate
-import java.time.ZoneId
-import javax.inject.Inject
 
 @HiltViewModel
 class AdminViewModel @Inject constructor(
-    private val admin: AdminRepository,
+    private val workers: StaffRepository,
     private val members: MemberRepository,
     private val gym: GymRepository,
     checkIns: CheckInRepository,
     private val auth: AuthRepository,
 ) : ViewModel() {
 
-    val memberList: StateFlow<List<UserProfile>?> = members.usersWithRole(Role.MEMBER)
+    val memberList: StateFlow<List<Member>?> = members.members()
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** Radnici i administratori. */
-    val staff: StateFlow<List<UserProfile>?> = combine(
-        members.usersWithRole(Role.STAFF).catch { emit(emptyList()) },
-        members.usersWithRole(Role.ADMIN).catch { emit(emptyList()) },
-    ) { s, a -> a + s }
+    /** Vlasnik i radnici. */
+    val staff: StateFlow<List<StaffMember>?> = workers.staff()
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val currentGym: StateFlow<Gym?> = gym.gym()
+        .catch { }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val plans: StateFlow<List<Plan>?> = gym.plans(includeInactive = true)
         .catch { emit(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    val gymInfo: StateFlow<GymInfo?> = gym.gymInfo()
-        .catch { emit(GymInfo()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val present: StateFlow<List<CheckIn>?> = checkIns.presentNow()
@@ -64,7 +63,7 @@ class AdminViewModel @Inject constructor(
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val paymentsThisMonth: StateFlow<List<Membership>?> = admin.paymentsSince(
+    val paymentsThisMonth: StateFlow<List<Membership>?> = members.paymentsSince(
         LocalDate.now().withDayOfMonth(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(),
     )
         .catch { emit(emptyList()) }
@@ -86,13 +85,23 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    fun sendResetLink(member: UserProfile) =
-        action("Link za novu lozinku poslan na ${member.email}.") { admin.sendResetLink(member.email) }
+    fun sendResetLink(member: Member) =
+        action("Link za novu lozinku poslan na ${member.email}.") { members.sendResetLink(member.email) }
 
-    fun addStaff(email: String) = action("$email je sada radnik.") { admin.setRole(email, Role.STAFF) }
+    fun addWorker(name: String, email: String, payments: Boolean, manualEntry: Boolean, onDone: () -> Unit) =
+        action("Račun radnika je dodan. Novi radnik dobije e-mail da postavi lozinku.") {
+            workers.addWorker(name, email, payments, manualEntry)
+            onDone()
+        }
 
-    fun setRole(user: UserProfile, role: Role) =
-        action("${user.name}: ${role.label.lowercase()}.") { admin.setRole(user.email, role) }
+    fun setPermissions(worker: StaffMember, payments: Boolean, manualEntry: Boolean) =
+        action { workers.setPermissions(worker.uid, payments, manualEntry) }
+
+    fun removeWorker(worker: StaffMember) = action("${worker.name} više nema pristup.") { workers.removeWorker(worker.uid) }
+
+    fun removeMember(member: Member) = action("${member.name} više nije član.") { members.removeMember(member.uid) }
+
+    fun requestPackage(pkg: GymPackage) = action("Zahtjev za paket ${pkg.label} je poslan.") { gym.requestPackage(pkg) }
 
     fun savePlan(plan: Plan) = action("Članarina sačuvana.") { gym.savePlan(plan) }
 

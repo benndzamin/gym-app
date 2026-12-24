@@ -6,12 +6,11 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * Rotirajući kod za ulaz (TOTP, RFC 6238, HMAC-SHA256, 8 cifara, 30 s).
- * Mora računati isto kao server: functions/src/totp.ts.
+ * Sadržaj koda koji član pokaže slaže [com.benndzamin.gymapp.core.domain.EntryCode].
  */
 object Totp {
     const val STEP_SECONDS = 30L
     const val DIGITS = 8
-    const val PREFIX = "GYM1"
 
     fun stepFor(epochMillis: Long): Long = epochMillis / 1000 / STEP_SECONDS
 
@@ -32,20 +31,9 @@ object Totp {
         return (binary % mod).toString().padStart(DIGITS, '0')
     }
 
-    /** Rastavlja sadržaj QR koda na (uid, kod); null ako to nije naš QR. */
-    fun parsePayload(payload: String): Pair<String, String>? {
-        val match = PAYLOAD_REGEX.matchEntire(payload.trim()) ?: return null
-        return match.groupValues[1] to match.groupValues[2]
-    }
-
     /** Korak kojem kod odgovara (uz toleranciju ±1 korak) ili null. */
     fun matchStep(secret: ByteArray, code: String, epochMillis: Long): Long? {
         val now = stepFor(epochMillis)
         return (now - 1..now + 1).firstOrNull { code(secret, it) == code }
     }
-
-    private val PAYLOAD_REGEX = Regex("$PREFIX\\.([A-Za-z0-9_-]{1,128})\\.(\\d{$DIGITS})")
-
-    fun payload(uid: String, secret: ByteArray, epochMillis: Long): String =
-        "$PREFIX.$uid.${code(secret, stepFor(epochMillis))}"
 }
